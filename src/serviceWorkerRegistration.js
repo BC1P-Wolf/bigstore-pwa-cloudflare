@@ -27,10 +27,54 @@ export function register(config) {
   }
 }
 
+function triggerControlledReload() {
+  if (typeof window === 'undefined') return;
+  try {
+    const lastReload = Number(sessionStorage.getItem('vendario_sw_reload_at') || 0);
+    if (Date.now() - lastReload < 10_000) return;
+    sessionStorage.setItem('vendario_sw_reload_at', String(Date.now()));
+  } catch {}
+  window.location.reload();
+}
+
 function registerValidSW(swUrl, config) {
+  const hadController = Boolean(navigator.serviceWorker.controller);
+  let refreshing = false;
+
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    // Recarrega apenas quando havia uma versão anterior ativa (evita reload na 1ª visita)
+    if (!hadController || refreshing) return;
+    refreshing = true;
+    triggerControlledReload();
+  });
+
   navigator.serviceWorker
     .register(swUrl)
     .then((registration) => {
+      if (registration.waiting && navigator.serviceWorker.controller) {
+        registration.waiting.postMessage({ type: 'SKIP_WAITING' });
+      }
+
+      // Checagem econômica no Cloudflare (0 leituras no Firebase): verifica atualizações ao reabrir o app
+      let lastCheckedAt = Date.now();
+      const MIN_CHECK_INTERVAL_MS = 5 * 60 * 1000;
+
+      if (typeof document !== 'undefined') {
+        document.addEventListener('visibilitychange', () => {
+          if (document.visibilityState === 'visible') {
+            if (registration.waiting && navigator.serviceWorker.controller) {
+              registration.waiting.postMessage({ type: 'SKIP_WAITING' });
+              return;
+            }
+            const now = Date.now();
+            if (now - lastCheckedAt >= MIN_CHECK_INTERVAL_MS) {
+              lastCheckedAt = now;
+              registration.update().catch(() => {});
+            }
+          }
+        });
+      }
+
       registration.onupdatefound = () => {
         const installingWorker = registration.installing;
         if (installingWorker == null) {
@@ -39,12 +83,12 @@ function registerValidSW(swUrl, config) {
         installingWorker.onstatechange = () => {
           if (installingWorker.state === 'installed') {
             if (navigator.serviceWorker.controller) {
-              console.log('Novo conteúdo disponível; feche e reabra o PWA.');
+              // Força o novo service worker a pular a espera e assumir o controle na hora
+              installingWorker.postMessage({ type: 'SKIP_WAITING' });
               if (config && config.onUpdate) {
                 config.onUpdate(registration);
               }
             } else {
-              console.log('Conteúdo em cache para uso offline.');
               if (config && config.onSuccess) {
                 config.onSuccess(registration);
               }

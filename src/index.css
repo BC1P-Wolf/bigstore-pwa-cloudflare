@@ -4,17 +4,27 @@
 
 @layer base {
   :root {
-    --bg-main: #fcfaff;
-    --text-main: #1e1b4b;
+    --bg-main: #f8fafc;
+    --text-main: #0f172a;
     --card-bg: #ffffff;
-    --border-color: #e9d5ff;
+    --border-color: #e2e8f0;
+    --accent-primary: #4f46e5;
+    --accent-secondary: #6366f1;
   }
 
   .dark {
-    --bg-main: #0c0a1a;
-    --text-main: #f5f3ff;
-    --card-bg: #16122c;
-    --border-color: #2e2454;
+    --bg-main: #070b14;
+    --text-main: #f1f5f9;
+    --card-bg: #0f172a;
+    --border-color: #1e293b;
+    --accent-primary: #6366f1;
+    --accent-secondary: #818cf8;
+  }
+
+  html {
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
   }
 
   body {
@@ -28,6 +38,11 @@
 
   input, textarea, select {
     user-select: text;
+  }
+
+  code, pre {
+    overflow-wrap: anywhere;
+    word-break: break-word;
   }
 }
 
@@ -50,7 +65,7 @@
   scrollbar-width: none;
 }
 
-/* Custom Purple Scrollbar */
+/* Custom Brand Indigo Scrollbar */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
@@ -61,11 +76,36 @@
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #a855f7;
+  background: #6366f1;
   border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #7e22ce;
+  background: #4f46e5;
+}
+
+@layer components {
+  /* Superfície padronizada de cards */
+  .pwa-card {
+    @apply bg-white dark:bg-[#0f172a] border border-slate-200/80 dark:border-slate-800/80 rounded-3xl p-4 sm:p-5 shadow-sm;
+  }
+
+  /* Botão de ação primária na identidade Vendário (Índigo -> Violeta) */
+  .pwa-btn-primary {
+    @apply py-2.5 px-4 bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-700 hover:to-violet-700 text-white rounded-xl text-xs font-bold flex items-center justify-center gap-2 shadow-lg shadow-indigo-600/25 transition active:scale-95;
+  }
+
+  /* Badges reutilizáveis de status */
+  .pwa-badge-emerald {
+    @apply text-[10px] font-bold text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded-full inline-flex items-center gap-1;
+  }
+
+  .pwa-badge-purple {
+    @apply text-[10px] font-bold text-indigo-700 dark:text-indigo-300 bg-indigo-100 dark:bg-indigo-950/70 px-2 py-0.5 rounded-full inline-flex items-center gap-1;
+  }
+
+  .pwa-badge-amber {
+    @apply text-[10px] font-bold text-amber-600 dark:text-amber-400 bg-amber-500/10 px-2 py-0.5 rounded-full inline-flex items-center gap-1;
+  }
 }
 

@@ -18,12 +18,13 @@ import useSWR from 'swr';
 import { db, rtdb } from './firebase';
 import { DEFAULT_PRODUCTS } from './defaultProducts';
 import { capitalizeProductName, sortProductsByLowestPrice } from '../utils/textUtils';
+import { fetchDashboardApi } from './apiConfig';
 
 const IDB_NAME = 'VendarioProductCache';
 const IDB_VERSION = 1;
 const IDB_STORE = 'catalog';
-const IDB_KEY = 'catalog_v3';
-const LS_CACHE_KEY = 'vendario_catalog_ls_v3';
+const IDB_KEY = 'catalog_v4';
+const LS_CACHE_KEY = 'vendario_catalog_ls_v4';
 
 // Cache em memória para leitura síncrona instantânea (evita layout shifts)
 let memoryCache = null;
@@ -32,6 +33,7 @@ let memoryCache = null;
 try {
   if (typeof window !== 'undefined') {
     localStorage.removeItem('vendario_catalog_ls_v2');
+    localStorage.removeItem('vendario_catalog_ls_v3');
     const raw = localStorage.getItem(LS_CACHE_KEY);
     if (raw) memoryCache = JSON.parse(raw);
   }
@@ -114,10 +116,10 @@ function lsSet(data) {
   } catch {}
 }
 
-// Throttle curto (3s) em memória apenas para evitar chamadas duplicadas simultâneas na mesma montagem
+// Throttle em memória (15s) para propagar alterações de catálogo rapidamente sem leituras repetidas em trocas de aba
 let lastVersionCheckAt = 0;
 let lastKnownRemoteVersion = 0;
-const VERSION_CHECK_COOLDOWN_MS = 3_000;
+const VERSION_CHECK_COOLDOWN_MS = 15_000;
 
 /**
  * Consulta pontualmente o número da versão do catálogo no Realtime Database:
@@ -159,40 +161,95 @@ export async function fetchCatalogVersion(force = false) {
  * Retorna `Array` quando a consulta ao Firestore é concluída (mesmo que `[]`)
  * ou `null` caso ocorra erro de rede/permissão.
  */
+function isPublicCatalogProduct(product) {
+  if (!product || typeof product !== 'object') return false;
+  if (product.status === 'Inativo') return false;
+  return true;
+}
+
+function mapPublicCatalogProduct(raw) {
+  if (!raw || typeof raw !== 'object') return raw;
+  const cat = String(raw.category || '').trim().toLowerCase();
+  const isProxyImpulse = cat === 'recargas' && raw.deliveryMode === 'proxy_impulse';
+  const resolvedPrice =
+    isProxyImpulse && typeof raw.pwaPrice === 'number' && Number.isFinite(raw.pwaPrice)
+      ? raw.pwaPrice
+      : raw.price;
+  const resolvedPromotions =
+    isProxyImpulse
+      ? Array.isArray(raw.pwaQuantityPromotions)
+        ? raw.pwaQuantityPromotions
+        : Array.isArray(raw.quantityPromotions)
+        ? raw.quantityPromotions
+        : []
+      : raw.quantityPromotions;
+
+  const { pwaPrice: _pwaPrice, pwaQuantityPromotions: _pwaPromos, ...cleanProduct } = raw;
+  return {
+    ...cleanProduct,
+    price: resolvedPrice,
+    ...(resolvedPromotions !== undefined ? { quantityPromotions: resolvedPromotions } : {}),
+    name: capitalizeProductName(raw.name),
+  };
+}
+
 export async function fetchProductsFromFirestore() {
+  // 1. Prioriza a API cacheada em memória no servidor (/api/products com ETag),
+  //    evitando que milhares de aberturas no PWA multipliquem leituras diretas no Firestore.
+  try {
+    const res = await fetchDashboardApi('/api/products');
+    if (res.ok) {
+      const data = await res.json();
+      if (Array.isArray(data.products)) {
+        if (data.products.length > 0) {
+          const list = data.products
+            .map((p) => mapPublicCatalogProduct(p))
+            .filter(isPublicCatalogProduct);
+          return sortProductsByLowestPrice(list);
+        }
+        return [];
+      }
+    }
+  } catch (apiErr) {
+    if (process.env.NODE_ENV !== 'production') {
+      console.warn('[catalogCache] Aviso ao carregar produtos via API do Dashboard:', apiErr);
+    }
+  }
+
+  // 2. Fallback resiliente direto ao Firestore apenas se a API estiver indisponível
+  let firestoreSucceeded = false;
   try {
     const productsRef = collection(db, 'products');
     const q = query(productsRef, where('status', '==', 'Ativo'), limit(100));
     const snap = await getDocs(q);
+    firestoreSucceeded = true;
 
     if (!snap.empty) {
-      const list = snap.docs.map((docSnap) => {
-        const data = docSnap.data();
-        return {
-          id: docSnap.id,
-          ...data,
-          name: capitalizeProductName(data.name),
-        };
-      });
+      const list = snap.docs
+        .map((docSnap) =>
+          mapPublicCatalogProduct({
+            id: docSnap.id,
+            ...docSnap.data(),
+          })
+        )
+        .filter(isPublicCatalogProduct);
 
-      // Ordenação consistente em memória por menor preço (ordem crescente de preço)
       return sortProductsByLowestPrice(list);
     }
-    return [];
   } catch (err) {
-    console.warn('[catalogCache] Erro ao carregar produtos do Firestore:', err);
-    return null;
+    console.warn('[catalogCache] Aviso ao carregar produtos direto do Firestore:', err);
   }
+
+  return firestoreSucceeded ? [] : null;
 }
 
 // ─── Operações de Cache Local ────────────────────────────────────────────────
 
 function normalizeCatalogProducts(products) {
   if (!Array.isArray(products)) return [];
-  const mapped = products.map((p) => ({
-    ...p,
-    name: capitalizeProductName(p?.name),
-  }));
+  const mapped = products
+    .filter(isPublicCatalogProduct)
+    .map((p) => mapPublicCatalogProduct(p));
   return sortProductsByLowestPrice(mapped);
 }
 
@@ -201,7 +258,7 @@ function normalizeCatalogProducts(products) {
  */
 export async function readCachedCatalog() {
   if (memoryCache && Array.isArray(memoryCache.products)) {
-    return { ...memoryCache, products: normalizeCatalogProducts(memoryCache.products) };
+    return memoryCache;
   }
   const idbData = await idbGet(IDB_KEY);
   if (idbData && Array.isArray(idbData.products)) {
@@ -222,8 +279,11 @@ export async function readCachedCatalog() {
 /**
  * Grava os produtos no cache local (IndexedDB + localStorage + memória) com a versão.
  */
-export async function saveCatalog(products, version) {
+export async function saveCatalog(products, version, allowEmpty = false) {
   const normalizedProducts = normalizeCatalogProducts(products);
+  if (normalizedProducts.length === 0 && !allowEmpty && memoryCache?.products?.length > 0) {
+    return;
+  }
   const payload = { products: normalizedProducts, version, savedAt: Date.now() };
   memoryCache = payload;
   lsSet(payload);
@@ -283,33 +343,37 @@ export async function getProducts(forceRefresh = false) {
       // Verifica se houve alteração no catálogo via nó leve de versão no RTDB
       const remoteVersion = await fetchCatalogVersion();
 
-      // Se a versão bate exatamente com o cache local -> ZERO leituras adicionais no Firestore!
+      // Se a versão bate exatamente com o cache local (inclusive quando catálogo vazio legítimo) -> ZERO leituras adicionais!
       if (remoteVersion > 0 && cached.version === remoteVersion) {
         return cached.products;
       }
 
-      // Se não conseguiu checar versão (offline) e o cache acabou de ser salvo (< 15s)
-      if (remoteVersion === 0 && cached.savedAt && Date.now() - cached.savedAt < 15_000) {
+      // Se a leitura pontual do RTDB falhou/oscilou (remoteVersion === 0), preserva o cache válido sem gastar Firestore
+      if (remoteVersion === 0 && cached.version > 0) {
         return cached.products;
       }
 
-      // Versão alterada no Firestore: baixa lista atualizada (inclusive se vazia [])
+      // Versão alterada no Firestore: baixa lista atualizada
       const freshProducts = await fetchProductsFromFirestore();
-      if (Array.isArray(freshProducts)) {
+      if (Array.isArray(freshProducts) && freshProducts.length > 0) {
         await saveCatalog(freshProducts, remoteVersion || Date.now());
         return freshProducts;
+      }
+      if (Array.isArray(freshProducts) && freshProducts.length === 0 && remoteVersion > 0) {
+        await saveCatalog([], remoteVersion, true);
+        return [];
       }
       return cached.products;
     }
 
     // Sem cache local prévio ou forceRefresh solicitado
     const [remoteVersion, freshProducts] = await Promise.all([
-      fetchCatalogVersion(),
+      fetchCatalogVersion(forceRefresh),
       fetchProductsFromFirestore(),
     ]);
 
-    if (Array.isArray(freshProducts)) {
-      await saveCatalog(freshProducts, remoteVersion || Date.now());
+    if (Array.isArray(freshProducts) && (freshProducts.length > 0 || remoteVersion > 0)) {
+      await saveCatalog(freshProducts, remoteVersion || Date.now(), freshProducts.length === 0 && remoteVersion > 0);
       return freshProducts;
     }
 

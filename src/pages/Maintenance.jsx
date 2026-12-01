@@ -1,8 +1,21 @@
-import React from 'react';
-import { Wrench, PowerOff, Clock } from 'lucide-react';
+import React, { useState } from 'react';
+import { Wrench, PowerOff, Clock, RefreshCw } from 'lucide-react';
 
-export default function Maintenance({ platformSettings, isPlatformDisabled }) {
+export default function Maintenance({ platformSettings, isPlatformDisabled, onRecheck }) {
   const company = platformSettings?.company || {};
+  const [checking, setChecking] = useState(false);
+
+  const handleCheck = async () => {
+    setChecking(true);
+    try {
+      if (onRecheck) {
+        await onRecheck();
+      } else {
+        window.location.reload();
+      }
+    } catch {}
+    setTimeout(() => setChecking(false), 800);
+  };
 
   return (
     <div className="min-h-screen bg-slate-900 text-purple-100 flex items-center justify-center p-4">
@@ -26,11 +39,11 @@ export default function Maintenance({ platformSettings, isPlatformDisabled }) {
         
         <p className="text-purple-300 text-sm mb-6 leading-relaxed">
           {isPlatformDisabled
-            ? "A plataforma está desativada no momento pela administração. Por favor, volte mais tarde."
-            : "Estamos realizando melhorias programadas em nossa plataforma para oferecer a melhor experiência a você. Retornaremos em instantes!"}
+            ? "A plataforma está temporariamente indisponível. Por favor, volte mais tarde."
+            : "Estamos realizando melhorias em nosso sistema para oferecer a melhor experiência a você. Retornaremos em instantes!"}
         </p>
 
-        <div className="bg-slate-900/60 rounded-xl p-4 border border-purple-500/20 mb-6 flex items-center gap-3 text-left">
+        <div className="bg-slate-900/60 rounded-xl p-4 border border-purple-500/20 mb-5 flex items-center gap-3 text-left">
           <Clock className="w-5 h-5 text-purple-400 shrink-0" />
           <div className="text-xs text-purple-200">
             <span className="font-semibold block text-white">Status da Plataforma</span>
@@ -39,6 +52,16 @@ export default function Maintenance({ platformSettings, isPlatformDisabled }) {
               : "Nossos servidores estão sendo atualizados com novos recursos."}
           </div>
         </div>
+
+        <button
+          type="button"
+          onClick={handleCheck}
+          disabled={checking}
+          className="w-full py-2.5 px-4 rounded-xl bg-purple-600/30 hover:bg-purple-600/50 border border-purple-500/40 text-purple-200 text-xs font-semibold flex items-center justify-center gap-2 transition mb-4 active:scale-95 disabled:opacity-50"
+        >
+          <RefreshCw className={`w-4 h-4 ${checking ? "animate-spin" : ""}`} />
+          <span>{checking ? "Verificando status..." : "Verificar se a loja já voltou"}</span>
+        </button>
 
         {company.email && (
           <div className="text-xs text-purple-400 border-t border-purple-500/20 pt-4">

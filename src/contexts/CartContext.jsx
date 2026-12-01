@@ -1,8 +1,27 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
-import { calculateItemTotal } from '../services/orderService';
+import {
+  calculateItemTotal,
+  calculateMontanteItem,
+  getCanonicalCartCategory,
+  isMontanteProduct,
+} from '../services/orderService';
 import { capitalizeProductName } from '../utils/textUtils';
+import { normalizeHouseName } from '../utils/housesCatalog';
 
 const CartContext = createContext();
+
+// Máximo de itens por carrinho (mesmo limite validado no servidor)
+const MAX_CART_ITEMS = 10;
+
+function resolveProductMaxWalletPercent(product) {
+  if (typeof product?.maxWalletPercent === 'number' && !isNaN(product.maxWalletPercent)) {
+    return Math.max(0, Math.min(100, Number(product.maxWalletPercent)));
+  }
+  const cat = String(product?.category || '').trim().toLowerCase();
+  if (cat === 'raspadinha') return 100;
+  if (cat === 'recargas') return 0;
+  return 5;
+}
 
 export function CartProvider({ children }) {
   const [cartItems, setCartItems] = useState(() => {
@@ -24,29 +43,121 @@ export function CartProvider({ children }) {
 
   /**
    * Adiciona um item ao carrinho.
-   * Suporta múltiplos itens com links personalizados diferentes.
+   * Impede mistura de categorias diferentes (Contas vs Montante) no mesmo carrinho.
    */
-  const addToCart = (product, quantity = 1, customLink = '') => {
-    const minQty = product.minOrderQuantity || 1;
-    const initialQty = Math.max(quantity, minQty);
+  const addToCart = (product, quantity = 1, customLink = '', options = {}) => {
+    const { montanteAmount: rawMontanteAmount, replaceCart = false } = options || {};
     const trimmedLink = (customLink || '').trim();
 
     const normCategory = (product.category || '').toLowerCase();
-    const isService = normCategory === 'service' || normCategory === 'serviço' || normCategory === 'servico';
+    const isMontante = isMontanteProduct(product);
+    const isRaspadinha = normCategory === 'raspadinha';
+    const isService =
+      normCategory === 'service' ||
+      normCategory === 'serviço' ||
+      normCategory === 'servico' ||
+      normCategory === 'contas' ||
+      normCategory === 'conta';
+    const requiresHouse = !isRaspadinha && (isService || isMontante);
+    const selectedHouse = requiresHouse ? normalizeHouseName(options?.house || options?.casa || '') : '';
 
-    // Se categoria for serviço (ou exigir link), exige link personalizado obrigatório
-    if ((isService || product.requiresLink) && !trimmedLink) {
-      throw new Error('Informe o link personalizado para prosseguir com este serviço.');
+    if (requiresHouse && !selectedHouse) {
+      throw new Error('Selecione a casa de destino.');
     }
 
+    if ((isService || isMontante || product.requiresLink) && !trimmedLink) {
+      throw new Error('Informe o link de destino.');
+    }
+
+    const incomingCat = getCanonicalCartCategory(product);
+    if (incomingCat === 'recargas') {
+      throw new Error('Pacotes de recarga e proxy são pagos diretamente no produto ou em Meu Proxy.');
+    }
+    if (!replaceCart && cartItems.length > 0) {
+      const currentCartCat = getCanonicalCartCategory(cartItems[0]);
+      if (currentCartCat !== incomingCat) {
+        const CATEGORY_LABELS = {
+          montante: 'Montante',
+          raspadinha: 'Raspadinha',
+          contas: 'Contas',
+        };
+        const currentLabel = CATEGORY_LABELS[currentCartCat] || 'Contas';
+        const incomingLabel = CATEGORY_LABELS[incomingCat] || 'Contas';
+        const conflictErr = new Error(
+          `Seu carrinho já possui itens de ${currentLabel}. Finalize este pedido antes de adicionar ${incomingLabel}.`
+        );
+        conflictErr.code = 'MIXED_CART_CATEGORY';
+        throw conflictErr;
+      }
+    }
+
+    const willAddNewLine = isMontante
+      ? true
+      : !cartItems.some(
+          (item) =>
+            item.id === product.id &&
+            (item.customLink || '') === trimmedLink &&
+            (item.house || '') === selectedHouse
+        );
+    if (!replaceCart && willAddNewLine && cartItems.length >= MAX_CART_ITEMS) {
+      const limitErr = new Error(
+        `O carrinho pode ter no máximo ${MAX_CART_ITEMS} itens. Finalize este pedido para adicionar outros.`
+      );
+      limitErr.code = 'CART_ITEM_LIMIT';
+      throw limitErr;
+    }
+
+    if (isMontante) {
+      const calc = calculateMontanteItem(product, rawMontanteAmount);
+      const accountsCount = Math.max(1, Number(options.contas || options.accountsCount) || 1);
+      const newMontanteItem = {
+        cartItemId: `${product.id}-${calc.montanteAmount}-${Date.now()}-${Math.random().toString(36).substring(7)}`,
+        id: product.id,
+        name: calc.displayName,
+        price: calc.total,
+        imageUrl: product.imageUrl || null,
+        category: 'Montante',
+        description: product.description || '',
+        montanteMin: Number(product.montanteMin) || 10,
+        montanteMax: Number(product.montanteMax) || 1000,
+        montanteAp: product.montanteAp,
+        montanteTiers: product.montanteTiers || [],
+        baseRatePercent: product.baseRatePercent || calc.ratePercent,
+        montanteAmount: calc.montanteAmount,
+        montanteRatePercent: calc.ratePercent,
+        contas: accountsCount,
+        minOrderQuantity: 1,
+        quantityPromotions: [],
+        maxWalletPercent: resolveProductMaxWalletPercent(product),
+        house: selectedHouse,
+        customLink: trimmedLink || null,
+        quantity: 1,
+        discountPercent: 0,
+        totalPrice: calc.total,
+      };
+
+      setCartItems((prevItems) => {
+        const baseList = replaceCart ? [] : prevItems;
+        return [...baseList, newMontanteItem];
+      });
+      return;
+    }
+
+    const minQty = product.minOrderQuantity || 1;
+    const initialQty = Math.max(quantity, minQty);
+
     setCartItems((prevItems) => {
-      // Procura se já existe exatamente o mesmo produto com o MESMO link personalizado
-      const existingIndex = prevItems.findIndex(
-        (item) => item.id === product.id && (item.customLink || '') === trimmedLink
+      const baseList = replaceCart ? [] : prevItems;
+      // Procura se já existe exatamente o mesmo produto com a MESMA casa e o MESMO link personalizado
+      const existingIndex = baseList.findIndex(
+        (item) =>
+          item.id === product.id &&
+          (item.customLink || '') === trimmedLink &&
+          (item.house || '') === selectedHouse
       );
 
       if (existingIndex > -1) {
-        const updated = [...prevItems];
+        const updated = [...baseList];
         const newQuantity = updated[existingIndex].quantity + initialQty;
         const calc = calculateItemTotal(product.price, newQuantity, product.quantityPromotions);
 
@@ -54,7 +165,8 @@ export function CartProvider({ children }) {
           ...updated[existingIndex],
           quantity: newQuantity,
           discountPercent: calc.discountPercent,
-          totalPrice: calc.total
+          totalPrice: calc.total,
+          maxWalletPercent: resolveProductMaxWalletPercent(product),
         };
         return updated;
       }
@@ -67,34 +179,58 @@ export function CartProvider({ children }) {
         name: capitalizeProductName(product.name),
         price: Number(product.price),
         imageUrl: product.imageUrl || null,
-        category: product.category || 'product',
+        category: product.category || 'Serviço',
         description: product.description || '',
         minOrderQuantity: minQty,
         quantityPromotions: product.quantityPromotions || [],
+        ...(requiresHouse ? { house: selectedHouse } : {}),
         customLink: trimmedLink || null,
         quantity: initialQty,
         discountPercent: calc.discountPercent,
-        totalPrice: calc.total
+        totalPrice: calc.total,
+        maxWalletPercent: resolveProductMaxWalletPercent(product),
       };
 
-      return [...prevItems, newItem];
+      return [...baseList, newItem];
     });
   };
 
   /**
-   * Atualiza a quantidade de um item específico do carrinho
+   * Atualiza a quantidade de um item específico do carrinho (Serviço / Contas)
    */
   const updateQuantity = (cartItemId, newQty) => {
     setCartItems((prevItems) => {
       return prevItems.map((item) => {
-        if (item.cartItemId === cartItemId) {
+        if (item.cartItemId === cartItemId && !isMontanteProduct(item)) {
           const qty = Math.max(item.minOrderQuantity || 1, newQty);
           const calc = calculateItemTotal(item.price, qty, item.quantityPromotions);
           return {
             ...item,
             quantity: qty,
             discountPercent: calc.discountPercent,
-            totalPrice: calc.total
+            totalPrice: calc.total,
+          };
+        }
+        return item;
+      });
+    });
+  };
+
+  /**
+   * Atualiza o valor do montante (de 10 em 10) de um item Montante no carrinho
+   */
+  const updateMontanteAmount = (cartItemId, nextAmount) => {
+    setCartItems((prevItems) => {
+      return prevItems.map((item) => {
+        if (item.cartItemId === cartItemId && isMontanteProduct(item)) {
+          const calc = calculateMontanteItem(item, nextAmount);
+          return {
+            ...item,
+            name: calc.displayName,
+            montanteAmount: calc.montanteAmount,
+            montanteRatePercent: calc.ratePercent,
+            price: calc.total,
+            totalPrice: calc.total,
           };
         }
         return item;
@@ -119,21 +255,24 @@ export function CartProvider({ children }) {
   /**
    * Calcula totais do carrinho
    */
-  const subtotal = cartItems.reduce((acc, item) => acc + (item.price * item.quantity), 0);
-  const total = cartItems.reduce((acc, item) => acc + (item.totalPrice || item.price * item.quantity), 0);
+  const subtotal = cartItems.reduce((acc, item) => acc + item.price * item.quantity, 0);
+  const total = cartItems.reduce((acc, item) => acc + (typeof item.totalPrice === 'number' ? item.totalPrice : item.price * item.quantity), 0);
   const totalDiscount = Math.max(0, subtotal - total);
   const totalItemsCount = cartItems.reduce((acc, item) => acc + item.quantity, 0);
+  const cartCategory = cartItems.length > 0 ? getCanonicalCartCategory(cartItems[0]) : null;
 
   const value = {
     cartItems,
+    cartCategory,
     addToCart,
     updateQuantity,
+    updateMontanteAmount,
     removeFromCart,
     clearCart,
     subtotal: Number(subtotal.toFixed(2)),
     total: Number(total.toFixed(2)),
     totalDiscount: Number(totalDiscount.toFixed(2)),
-    totalItemsCount
+    totalItemsCount,
   };
 
   return (

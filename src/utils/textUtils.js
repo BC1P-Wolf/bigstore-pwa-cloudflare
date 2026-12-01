@@ -3,24 +3,78 @@
  * Utilitários de texto e ordenação para o PWA
  */
 
-/**
- * Formata o nome do produto com Capitalize (primeira letra maiúscula).
- * Exemplos:
- *  "seguidores instagram" -> "Seguidores Instagram"
- *  "SEGUIDORES REAIS"     -> "Seguidores Reais"
- *  "1000 curtidas"        -> "1000 Curtidas"
- */
-export function capitalizeProductName(name) {
-  if (!name || typeof name !== 'string') return '';
-  const trimmed = name.trim();
-  if (!trimmed) return '';
+const PREPOSITIONS = new Set(["de", "da", "do", "dos", "das", "e"]);
+
+export function capitalizeWord(word) {
+  if (!word) return "";
+  return word.charAt(0).toUpperCase() + word.slice(1).toLowerCase();
+}
+
+export function capitalizeWords(str) {
+  if (!str || typeof str !== "string") return "";
+  const trimmed = str.trim();
+  if (!trimmed) return "";
+
   return trimmed
     .split(/\s+/)
-    .map((word) => {
-      if (!word) return '';
-      return word.charAt(0).toUpperCase() + word.slice(1).toLowerCase();
+    .filter(Boolean)
+    .map((w, index) => {
+      const lower = w.toLowerCase();
+      if (index > 0 && PREPOSITIONS.has(lower)) {
+        return lower;
+      }
+      return capitalizeWord(w);
     })
-    .join(' ');
+    .join(" ");
+}
+
+/**
+ * Formata nomes de pessoas para exibição usando apenas Nome e Sobrenome capitalizados.
+ * Exemplo: "cleideson da silva barbosa" -> "Cleideson Barbosa"
+ */
+export function formatPersonName(rawName) {
+  if (!rawName || typeof rawName !== "string") return "Usuário";
+  let clean = rawName.trim();
+  if (!clean) return "Usuário";
+
+  if (clean.includes("@")) {
+    clean = clean.split("@")[0].replace(/[._-]+/g, " ");
+  }
+
+  const parts = clean
+    .split(/\s+/)
+    .map((p) => p.trim())
+    .filter(Boolean);
+
+  if (parts.length === 0) return "Usuário";
+  if (parts.length === 1) return capitalizeWord(parts[0]);
+
+  const firstName = capitalizeWord(parts[0]);
+  let lastIndex = parts.length - 1;
+  while (lastIndex > 0 && PREPOSITIONS.has(parts[lastIndex].toLowerCase())) {
+    lastIndex--;
+  }
+  const lastName = capitalizeWord(parts[lastIndex] || parts[parts.length - 1]);
+
+  return `${firstName} ${lastName}`;
+}
+
+/**
+ * Retorna o primeiro nome capitalizado para cumprimentos amigáveis.
+ */
+export function getFirstName(rawName, fallback = "Cliente") {
+  if (!rawName || typeof rawName !== "string") return fallback;
+  const clean = rawName.includes("@") ? rawName.split("@")[0].replace(/[._-]+/g, " ") : rawName;
+  const first = clean.trim().split(/\s+/)[0];
+  if (!first) return fallback;
+  return capitalizeWord(first);
+}
+
+/**
+ * Formata o nome do produto com Capitalize (primeira letra maiúscula).
+ */
+export function capitalizeProductName(name) {
+  return capitalizeWords(name);
 }
 
 /**

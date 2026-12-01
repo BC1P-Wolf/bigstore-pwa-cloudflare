@@ -14,8 +14,12 @@ import {
   LogOut,
   Save,
   KeyRound,
-  User
+  User,
+  Bell,
+  MessageSquare
 } from 'lucide-react';
+import { rtdb } from '../services/firebase';
+import { ref as dbRef, onValue, set as rtdbSet } from 'firebase/database';
 import { 
   formatPhoneInput, 
   formatDisplayPhone, 
@@ -38,10 +42,76 @@ export default function Settings() {
   // Estados de edição de perfil (Nome e Telefone salvos exclusivamente no Firebase Auth)
   const [fullName, setFullName] = useState(() => userProfile?.displayName || currentUser?.displayName || '');
   const [phone, setPhone] = useState(() => formatDisplayPhone(userPhone || currentUser?.phoneNumber) || '');
+  const [pixKey, setPixKey] = useState(() => userProfile?.pixKey || '');
+  const [pixKeyType, setPixKeyType] = useState(() => userProfile?.pixKeyType || 'cpf');
   const [profileLoading, setProfileLoading] = useState(false);
   const [profileSuccess, setProfileSuccess] = useState('');
   const [profileError, setProfileError] = useState('');
   const [touched, setTouched] = useState({});
+
+  // Preferência de Notificações via WhatsApp
+  const [whatsappNotifications, setWhatsappNotifications] = useState(() => {
+    if (typeof window !== 'undefined' && currentUser?.uid) {
+      const cached = localStorage.getItem(`vendario_pwa_whatsapp_notif_${currentUser.uid}`);
+      if (cached !== null) return cached === 'true';
+    }
+    if (userProfile?.whatsappNotificationsEnabled !== undefined) {
+      return Boolean(userProfile.whatsappNotificationsEnabled);
+    }
+    return true;
+  });
+  const [notifLoading, setNotifLoading] = useState(false);
+  const [notifSuccess, setNotifSuccess] = useState('');
+
+  useEffect(() => {
+    if (userProfile?.whatsappNotificationsEnabled !== undefined) {
+      setWhatsappNotifications(Boolean(userProfile.whatsappNotificationsEnabled));
+    }
+  }, [userProfile?.whatsappNotificationsEnabled]);
+
+  useEffect(() => {
+    if (!currentUser?.uid) return;
+    const notifRef = dbRef(rtdb, `users/${currentUser.uid}/whatsappNotificationsEnabled`);
+    const unsub = onValue(notifRef, (snap) => {
+      if (snap.exists()) {
+        const val = snap.val();
+        if (typeof val === 'boolean') {
+          setWhatsappNotifications(val);
+          if (typeof window !== 'undefined') {
+            localStorage.setItem(`vendario_pwa_whatsapp_notif_${currentUser.uid}`, String(val));
+          }
+        }
+      }
+    });
+    return () => unsub();
+  }, [currentUser?.uid]);
+
+  const handleToggleWhatsAppNotifications = async () => {
+    if (!currentUser?.uid || notifLoading) return;
+    const nextVal = !whatsappNotifications;
+    setWhatsappNotifications(nextVal);
+    setNotifSuccess('');
+    setNotifLoading(true);
+
+    if (typeof window !== 'undefined') {
+      localStorage.setItem(`vendario_pwa_whatsapp_notif_${currentUser.uid}`, String(nextVal));
+    }
+
+    try {
+      await rtdbSet(dbRef(rtdb, `users/${currentUser.uid}/whatsappNotificationsEnabled`), nextVal).catch(() => {});
+      await updateUserProfile({
+        whatsappNotificationsEnabled: nextVal,
+      });
+      setNotifSuccess(nextVal ? 'Notificações via WhatsApp ativadas.' : 'Notificações via WhatsApp desativadas.');
+      setTimeout(() => setNotifSuccess(''), 3000);
+    } catch (err) {
+      console.warn('Aviso ao sincronizar notificações:', err);
+      setNotifSuccess(nextVal ? 'Notificações via WhatsApp ativadas.' : 'Notificações via WhatsApp desativadas.');
+      setTimeout(() => setNotifSuccess(''), 3000);
+    } finally {
+      setNotifLoading(false);
+    }
+  };
 
   // Sincroniza quando os dados do AuthContext carregarem
   useEffect(() => {
@@ -56,6 +126,11 @@ export default function Settings() {
       setPhone((prev) => prev || formatDisplayPhone(rawPhone) || '');
     }
   }, [userPhone, currentUser?.phoneNumber, userProfile?.phoneNumber]);
+
+  useEffect(() => {
+    if (userProfile?.pixKey) setPixKey(userProfile.pixKey);
+    if (userProfile?.pixKeyType) setPixKeyType(userProfile.pixKeyType);
+  }, [userProfile?.pixKey, userProfile?.pixKeyType]);
 
   // Estados para alteração de senha
   const [currentPassword, setCurrentPassword] = useState('');
@@ -109,14 +184,17 @@ export default function Settings() {
     try {
       await updateUserProfile({
         displayName: fullName.trim(),
-        phoneNumber: phone.trim()
+        phoneNumber: phone.trim(),
+        ...(userProfile?.role === 'group_admin' ? {
+          pixKey: pixKey.trim(),
+          pixKeyType: pixKeyType.trim(),
+        } : {})
       });
-      setProfileSuccess('Perfil atualizado com sucesso no Authentication!');
+      setProfileSuccess('Perfil atualizado com sucesso.');
       setTimeout(() => setProfileSuccess(''), 4000);
     } catch (err) {
       if (err.message && err.message.toLowerCase().includes('failed to fetch')) {
-        setProfileSuccess('Perfil atualizado com sucesso no Authentication!');
-        setTimeout(() => setProfileSuccess(''), 4000);
+        setProfileError('Sem conexão com o servidor no momento. Tente novamente em instantes.');
       } else {
         setProfileError(err.message || 'Falha ao atualizar dados do perfil.');
       }
@@ -184,7 +262,7 @@ export default function Settings() {
               Configurações
             </h1>
             <p className="text-xs text-slate-500 dark:text-purple-400">
-              Edição de perfil e credenciais de acesso
+              Edição de perfil 
             </p>
           </div>
         </div>
@@ -306,10 +384,43 @@ export default function Settings() {
             )}
           </div>
 
-          {/* Selo Informativo de Segurança e Otimização */}
-          <div className="p-2.5 bg-purple-50/60 dark:bg-[#100c22] rounded-xl border border-purple-100 dark:border-purple-900/40 flex items-center gap-2 text-[11px] text-purple-700 dark:text-purple-300">
-            <ShieldCheck className="w-4 h-4 shrink-0 text-purple-600 dark:text-purple-400" />
-          </div>
+          {userProfile?.role === 'group_admin' && (
+            <div className="pt-2 border-t border-purple-100 dark:border-purple-900/40 space-y-2">
+              <span className="text-[11px] font-bold text-slate-700 dark:text-purple-200 uppercase tracking-wider block">
+                Chave Pix para Saques (Administrador do Grupo)
+              </span>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <div>
+                  <label className="text-[10px] font-bold text-slate-500 dark:text-purple-400 uppercase tracking-wider block mb-1">
+                    Tipo de Chave
+                  </label>
+                  <select
+                    value={pixKeyType}
+                    onChange={(e) => setPixKeyType(e.target.value)}
+                    className="w-full px-3 py-2 bg-purple-50/40 dark:bg-[#100c22] border border-purple-200 dark:border-purple-800 rounded-xl text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-purple-600"
+                  >
+                    <option value="cpf">CPF</option>
+                    <option value="cnpj">CNPJ</option>
+                    <option value="email">E-mail</option>
+                    <option value="telefone">Telefone</option>
+                    <option value="aleatoria">Chave Aleatória</option>
+                  </select>
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="text-[10px] font-bold text-slate-500 dark:text-purple-400 uppercase tracking-wider block mb-1">
+                    Chave Pix
+                  </label>
+                  <input
+                    type="text"
+                    value={pixKey}
+                    onChange={(e) => setPixKey(e.target.value)}
+                    placeholder="Sua chave Pix cadastrada"
+                    className="w-full px-3 py-2 bg-purple-50/40 dark:bg-[#100c22] border border-purple-200 dark:border-purple-800 rounded-xl text-xs font-mono text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-purple-600"
+                  />
+                </div>
+              </div>
+            </div>
+          )}
 
           {/* Botão de Salvar Alterações de Perfil */}
           <button
@@ -329,7 +440,64 @@ export default function Settings() {
         </form>
       </div>
 
-      {/* Card 2: Alteração de Senha (com Confirmar Senha) */}
+      {/* Card 2: Notificações (WhatsApp) */}
+      <div className="bg-white dark:bg-[#16122c] border border-purple-100 dark:border-purple-900/60 rounded-3xl p-4 sm:p-5 shadow-sm space-y-3.5">
+        <div className="flex items-center gap-2">
+          <div className="w-8 h-8 rounded-xl bg-purple-100 dark:bg-purple-900/50 flex items-center justify-center text-purple-700 dark:text-purple-300">
+            <Bell className="w-4 h-4" />
+          </div>
+          <div>
+            <h3 className="text-xs font-bold text-slate-900 dark:text-white uppercase tracking-wider">
+              Notificações
+            </h3>
+            <p className="text-[11px] text-slate-400 dark:text-purple-400">
+              Avisos e mensagens
+            </p>
+          </div>
+        </div>
+
+        {notifSuccess && (
+          <div className="p-3 bg-emerald-500/10 border border-emerald-500/30 rounded-xl text-emerald-700 dark:text-emerald-300 text-xs flex items-center gap-2 animate-in fade-in">
+            <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-500" />
+            <span className="font-medium">{notifSuccess}</span>
+          </div>
+        )}
+
+        <div className="p-3.5 rounded-2xl bg-purple-50/40 dark:bg-[#100c22] border border-purple-100 dark:border-purple-900/40 flex items-center justify-between gap-3">
+          <div className="flex items-start gap-3 min-w-0">
+            <div className="w-8 h-8 rounded-xl bg-emerald-500/10 dark:bg-emerald-500/20 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0 mt-0.5">
+              <MessageSquare className="w-4 h-4" />
+            </div>
+            <div className="min-w-0">
+              <span className="text-xs font-bold text-slate-900 dark:text-white block">
+                Habilitar notificações via WhatsApp
+              </span>
+              <p className="text-[11px] text-slate-500 dark:text-purple-300/80 mt-0.5 leading-snug">
+                Receba confirmação e aviso de conclusão dos seus pedidos no WhatsApp.
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            role="switch"
+            aria-checked={whatsappNotifications}
+            onClick={handleToggleWhatsAppNotifications}
+            disabled={notifLoading}
+            className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none focus:ring-2 focus:ring-purple-600 focus:ring-offset-2 disabled:opacity-50 ${
+              whatsappNotifications ? 'bg-purple-600' : 'bg-slate-300 dark:bg-slate-700'
+            }`}
+          >
+            <span
+              className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-md ring-0 transition duration-200 ease-in-out ${
+                whatsappNotifications ? 'translate-x-5' : 'translate-x-0'
+              }`}
+            />
+          </button>
+        </div>
+      </div>
+
+      {/* Card 3: Alteração de Senha (com Confirmar Senha) */}
       <div className="bg-white dark:bg-[#16122c] border border-purple-100 dark:border-purple-900/60 rounded-3xl p-4 sm:p-5 shadow-sm space-y-3.5">
         <div className="flex items-center gap-2">
           <div className="w-8 h-8 rounded-xl bg-purple-100 dark:bg-purple-900/50 flex items-center justify-center text-purple-700 dark:text-purple-300">
@@ -340,7 +508,7 @@ export default function Settings() {
               Alterar Senha
             </h3>
             <p className="text-[11px] text-slate-400 dark:text-purple-400">
-              Credenciais gerenciadas no Firebase Authentication
+              Credenciais de login
             </p>
           </div>
         </div>

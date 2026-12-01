@@ -1,5 +1,5 @@
 import React from 'react';
-import { Clock, Loader2, CheckCircle2, CreditCard } from 'lucide-react';
+import { Clock, Loader2, CheckCircle2 } from 'lucide-react';
 
 export default function StatusBadge({ status }) {
   if (status === 'Concluído' || status === 'completed') {
@@ -11,11 +11,11 @@ export default function StatusBadge({ status }) {
     );
   }
 
-  if (status === 'Em Progresso' || status === 'in_progress') {
+  if (status === 'Em Progresso' || status === 'in_progress' || status === 'Em Atendimento') {
     return (
       <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-purple-500/15 text-purple-600 dark:text-purple-400 border border-purple-500/30 animate-pulse">
         <Loader2 className="w-3.5 h-3.5 animate-spin" />
-        <span>Em Progresso</span>
+        <span>Em Atendimento</span>
       </span>
     );
   }
@@ -23,13 +23,13 @@ export default function StatusBadge({ status }) {
   if (status === 'Aguardando Pagamento' || status === 'pending_payment') {
     return (
       <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-amber-500/15 text-amber-600 dark:text-amber-400 border border-amber-500/30">
-        <CreditCard className="w-3.5 h-3.5" />
+        <Clock className="w-3.5 h-3.5" />
         <span>Aguardando Pagamento</span>
       </span>
     );
   }
 
-  // Padrão: "Na Fila" / "pending"
+  // Padrão: "Na Fila" (Aguardando Operador)
   return (
     <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-blue-500/15 text-blue-600 dark:text-blue-400 border border-blue-500/30">
       <Clock className="w-3.5 h-3.5" />

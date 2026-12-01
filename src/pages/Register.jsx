@@ -1,7 +1,9 @@
-import React, { useState } from 'react';
+import React, { useState, useCallback, useEffect } from 'react';
 import { Link, useNavigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import { useTheme } from '../contexts/ThemeContext';
+import { usePlatform } from '../contexts/PlatformContext';
+import { fetchDashboardApi } from '../services/apiConfig';
 import { 
   Sparkles, 
   Mail, 
@@ -16,20 +18,25 @@ import {
   EyeOff, 
   Sun, 
   Moon,
-  ShieldCheck
+  ShieldCheck,
+  MessageSquare,
+  ArrowLeft,
+  RotateCw
 } from 'lucide-react';
 import { 
   formatPhoneInput, 
   validatePhone, 
   validateFullName, 
   validateEmail, 
-  evaluatePassword 
+  evaluatePassword,
+  formatDisplayPhone
 } from '../utils/phoneUtils';
+import TurnstileWidget from '../components/TurnstileWidget';
 
 export default function Register() {
   const location = useLocation();
   const searchParams = new URLSearchParams(location.search);
-  const initialInvite = searchParams.get('invite') || searchParams.get('code') || '';
+  const initialInvite = searchParams.get('invite') || searchParams.get('ref') || searchParams.get('code') || '';
   const initialEmail = searchParams.get('email') || '';
 
   const [fullName, setFullName] = useState('');
@@ -38,16 +45,80 @@ export default function Register() {
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [inviteCode, setInviteCode] = useState(initialInvite);
+  const [inviteStatus, setInviteStatus] = useState(null);
+
+  useEffect(() => {
+    const clean = (inviteCode || '').trim().toUpperCase();
+    if (!clean || clean.length < 3) {
+      setInviteStatus(null);
+      return;
+    }
+
+    let active = true;
+    setInviteStatus({ checking: true });
+
+    const timer = setTimeout(async () => {
+      try {
+        const res = await fetchDashboardApi(`/api/invitations/validate?code=${encodeURIComponent(clean)}`);
+        if (!active) return;
+        if (res.ok) {
+          const data = await res.json();
+          setInviteStatus({ valid: true, referrerName: data.referrerName, type: data.type });
+        } else {
+          setInviteStatus({ valid: false });
+        }
+      } catch {
+        if (active) setInviteStatus(null);
+      }
+    }, 350);
+
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [inviteCode]);
 
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [touched, setTouched] = useState({});
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
+  const [turnstileToken, setTurnstileToken] = useState('');
+  const [turnstileResetKey, setTurnstileResetKey] = useState(0);
+
+  // Estados para Confirmação do WhatsApp
+  const [step, setStep] = useState('form'); // 'form' | 'confirm'
+  const [verificationCode, setVerificationCode] = useState('');
+  const [verifyingCode, setVerifyingCode] = useState(false);
+  const [resendTimer, setResendTimer] = useState(0);
+  const [resendNotice, setResendNotice] = useState('');
+
+  useEffect(() => {
+    if (resendTimer <= 0) return;
+    const timer = setTimeout(() => setResendTimer((prev) => prev - 1), 1000);
+    return () => clearTimeout(timer);
+  }, [resendTimer]);
+
+  const handleTurnstileVerify = useCallback((token) => {
+    setTurnstileToken(token);
+    setError('');
+  }, []);
+
+  const handleTurnstileExpire = useCallback(() => {
+    setTurnstileToken('');
+  }, []);
 
   const { registerWithInvite } = useAuth();
   const { isDark, toggleTheme } = useTheme();
+  const { platformSettings } = usePlatform();
   const navigate = useNavigate();
+
+  const isWhatsAppRequired = Boolean(platformSettings?.toggles?.whatsappVerification);
+  const isAntibotActive =
+    platformSettings?.toggles?.antibot !== false &&
+    platformSettings?.turnstileEnabled !== false &&
+    platformSettings?.antibotEnabled !== false &&
+    Boolean(platformSettings?.turnstileSiteKey);
 
   // Validações reativas em tempo real
   const nameValidation = validateFullName(fullName);
@@ -100,10 +171,55 @@ export default function Register() {
       return;
     }
     if (!inviteCode.trim()) {
-      setError('O código de convite é estritamente obrigatório.');
+      setError('Por favor, informe seu código de convite para continuar.');
       return;
     }
 
+    if (isAntibotActive && !turnstileToken) {
+      setError('Por favor, aguarde a verificação de segurança para prosseguir.');
+      return;
+    }
+
+    // 🔒 Se a verificação por WhatsApp estiver ativada nas configurações da plataforma:
+    if (isWhatsAppRequired) {
+      setLoading(true);
+      try {
+        const sendRes = await fetchDashboardApi('/api/auth/whatsapp/send-code', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            phone: phone.trim(),
+            name: fullName.trim(),
+            email: email.trim(),
+            inviteCode: inviteCode.trim().toUpperCase(),
+            turnstileToken,
+          }),
+        });
+        const sendData = await sendRes.json().catch(() => ({}));
+        setTurnstileToken('');
+        setTurnstileResetKey((k) => k + 1);
+        if (!sendRes.ok) {
+          setError(sendData.error || 'Erro ao enviar código para seu WhatsApp.');
+          setLoading(false);
+          return;
+        }
+        setStep('confirm');
+        setVerificationCode('');
+        setResendTimer(60);
+        setError('');
+        setResendNotice('Código de 6 dígitos enviado para seu WhatsApp!');
+        setTimeout(() => setResendNotice(''), 4500);
+      } catch (err) {
+        setTurnstileToken('');
+        setTurnstileResetKey((k) => k + 1);
+        setError(err.message || 'Erro de conexão ao enviar código via WhatsApp.');
+      } finally {
+        setLoading(false);
+      }
+      return;
+    }
+
+    // Fluxo padrão direto (quando verificação WhatsApp estiver desativada)
     setLoading(true);
 
     try {
@@ -113,16 +229,118 @@ export default function Register() {
         phone: phone.trim(),
         password,
         inviteCode: inviteCode.trim().toUpperCase(),
+        turnstileToken,
       });
       navigate('/', { replace: true });
     } catch (err) {
+      setTurnstileToken('');
+      setTurnstileResetKey((k) => k + 1);
       if (err.code === 'auth/email-already-in-use') {
-        setError('Este e-mail já está cadastrado em nossa base.');
+        setError('Este e-mail já está cadastrado. Que tal fazer login?');
       } else {
         setError(err.message || 'Falha ao realizar cadastro.');
       }
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleResendCode = async () => {
+    if (resendTimer > 0 || verifyingCode) return;
+    if (isAntibotActive && !turnstileToken) {
+      setError('Por favor, aguarde a verificação de segurança para prosseguir.');
+      return;
+    }
+    setVerifyingCode(true);
+    setError('');
+    try {
+      const sendRes = await fetchDashboardApi('/api/auth/whatsapp/send-code', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          phone: phone.trim(),
+          name: fullName.trim(),
+          email: email.trim(),
+          inviteCode: inviteCode.trim().toUpperCase(),
+          turnstileToken,
+        }),
+      });
+      const sendData = await sendRes.json().catch(() => ({}));
+      setTurnstileToken('');
+      setTurnstileResetKey((k) => k + 1);
+      if (!sendRes.ok) {
+        setError(sendData.error || 'Erro ao reenviar código.');
+        return;
+      }
+      setResendTimer(60);
+      setResendNotice('Novo código de confirmação enviado!');
+      setTimeout(() => setResendNotice(''), 4500);
+    } catch (err) {
+      setTurnstileToken('');
+      setTurnstileResetKey((k) => k + 1);
+      setError(err.message || 'Falha ao reenviar código.');
+    } finally {
+      setVerifyingCode(false);
+    }
+  };
+
+  const handleVerifyCodeAndRegister = async (e) => {
+    e.preventDefault();
+    const cleanDigits = verificationCode.replace(/\D/g, '');
+    if (cleanDigits.length !== 6) {
+      setError('Por favor, digite os 6 dígitos numéricos do código.');
+      return;
+    }
+
+    if (isAntibotActive && !turnstileToken) {
+      setError('Por favor, aguarde a verificação de segurança para prosseguir.');
+      return;
+    }
+
+    setVerifyingCode(true);
+    setError('');
+
+    try {
+      // 1. Valida o código no backend
+      const verRes = await fetchDashboardApi('/api/auth/whatsapp/verify-code', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          phone: phone.trim(),
+          code: cleanDigits,
+        }),
+      });
+      const verData = await verRes.json().catch(() => ({}));
+      if (!verRes.ok) {
+        setError(verData.error || 'Código incorreto ou expirado.');
+        setTurnstileToken('');
+        setTurnstileResetKey((k) => k + 1);
+        setVerifyingCode(false);
+        return;
+      }
+
+      // 2. Conclui o cadastro enviando o verificationToken
+      await registerWithInvite({
+        fullName: fullName.trim(),
+        email: email.trim(),
+        phone: phone.trim(),
+        password,
+        inviteCode: inviteCode.trim().toUpperCase(),
+        turnstileToken,
+        verificationToken: verData.verificationToken,
+      });
+
+      navigate('/', { replace: true });
+    } catch (err) {
+      setTurnstileToken('');
+      setTurnstileResetKey((k) => k + 1);
+      if (err.code === 'auth/email-already-in-use') {
+        setError('Este e-mail já está cadastrado. Que tal fazer login?');
+      } else {
+        setError(err.message || 'Falha ao concluir cadastro.');
+      }
+    } finally {
+      setVerifyingCode(false);
     }
   };
 
@@ -149,15 +367,22 @@ export default function Register() {
             <Sparkles className="w-7 h-7 text-white" />
           </div>
           <h1 className="text-2xl font-black bg-gradient-to-r from-purple-700 via-purple-600 to-indigo-600 dark:from-purple-300 dark:via-purple-200 dark:to-indigo-200 bg-clip-text text-transparent">
-            Criar Conta de Cliente
+            Criar sua conta
           </h1>
           <p className="text-xs text-slate-500 dark:text-purple-300/80 mt-0.5">
-            Preencha seus dados para acessar ofertas e serviços exclusivos
+            Preencha seus dados rapidinho para começar a comprar
           </p>
         </div>
 
         {/* Card do Formulário */}
         <div className="bg-white dark:bg-[#16122c] border border-purple-100 dark:border-purple-900/60 rounded-3xl p-5 sm:p-6 shadow-xl shadow-purple-900/5">
+          {resendNotice && (
+            <div className="mb-4 flex items-center gap-2 p-3 bg-emerald-500/10 border border-emerald-500/30 rounded-xl text-emerald-600 dark:text-emerald-400 text-xs font-semibold animate-in fade-in">
+              <CheckCircle2 className="w-4 h-4 shrink-0" />
+              <span>{resendNotice}</span>
+            </div>
+          )}
+
           {error && (
             <div className="mb-4 flex items-start gap-2.5 p-3 bg-red-500/10 border border-red-500/30 rounded-xl text-red-600 dark:text-red-400 text-xs animate-in fade-in">
               <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
@@ -165,6 +390,110 @@ export default function Register() {
             </div>
           )}
 
+          {step === 'confirm' ? (
+            <form onSubmit={handleVerifyCodeAndRegister} className="space-y-4">
+              <div className="text-center py-1">
+                <div className="w-12 h-12 rounded-2xl bg-emerald-500/15 border border-emerald-500/30 mx-auto flex items-center justify-center text-emerald-600 dark:text-emerald-400 mb-2 shadow-md">
+                  <MessageSquare className="w-6 h-6" />
+                </div>
+                <h3 className="text-base font-bold text-slate-800 dark:text-white">
+                  Confirmação via WhatsApp
+                </h3>
+                <p className="text-xs text-slate-500 dark:text-purple-300/80 mt-0.5">
+                  Enviamos um código de 6 dígitos para o número:
+                </p>
+                <div className="mt-2 inline-flex items-center gap-2 px-3 py-1 bg-purple-50 dark:bg-purple-950/50 border border-purple-200 dark:border-purple-800 rounded-lg text-xs font-mono font-bold text-purple-700 dark:text-purple-300">
+                  <span>{formatDisplayPhone(phone) || phone}</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTurnstileToken('');
+                      setTurnstileResetKey((k) => k + 1);
+                      setStep('form');
+                      setError('');
+                    }}
+                    className="text-[10px] text-purple-600 dark:text-purple-400 underline hover:text-purple-800 font-sans"
+                  >
+                    Alterar
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-center text-xs font-bold text-slate-700 dark:text-purple-200 uppercase tracking-wider mb-2">
+                  Código de Confirmação *
+                </label>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  autoFocus
+                  required
+                  maxLength={6}
+                  value={verificationCode}
+                  onChange={(e) => setVerificationCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                  placeholder="000000"
+                  className="w-full py-3 bg-purple-50/50 dark:bg-[#100c22] border-2 border-purple-300 dark:border-purple-700 rounded-2xl text-center text-2xl font-mono font-bold tracking-[0.35em] text-purple-800 dark:text-purple-200 placeholder-purple-200 dark:placeholder-purple-800/50 focus:outline-none focus:ring-2 focus:ring-emerald-500 transition"
+                />
+                <p className="text-[11px] text-center text-slate-400 dark:text-purple-400/60 mt-1.5">
+                  Válido por 5 minutos.
+                </p>
+              </div>
+
+              <TurnstileWidget
+                onVerify={handleTurnstileVerify}
+                onExpire={handleTurnstileExpire}
+                theme={isDark ? 'dark' : 'light'}
+                resetKey={turnstileResetKey}
+              />
+
+              <button
+                type="submit"
+                disabled={verifyingCode || verificationCode.replace(/\D/g, '').length !== 6}
+                className="w-full py-3 px-4 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 disabled:opacity-50 text-white font-bold text-xs uppercase tracking-wider rounded-xl shadow-lg shadow-emerald-600/30 flex items-center justify-center gap-2 transition active:scale-95"
+              >
+                {verifyingCode ? (
+                  <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                ) : (
+                  <>
+                    <CheckCircle2 className="w-4 h-4" />
+                    <span>Confirmar e Concluir Cadastro</span>
+                  </>
+                )}
+              </button>
+
+              <div className="pt-2 flex flex-col items-center gap-2 text-xs">
+                {resendTimer > 0 ? (
+                  <span className="text-slate-400 dark:text-purple-400/70 font-medium">
+                    Reenviar código em <strong>00:{String(resendTimer).padStart(2, '0')}</strong>
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={verifyingCode}
+                    onClick={handleResendCode}
+                    className="text-purple-600 dark:text-purple-400 hover:underline font-bold flex items-center gap-1.5"
+                  >
+                    <RotateCw className="w-3.5 h-3.5" />
+                    Reenviar código via WhatsApp
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTurnstileToken('');
+                    setTurnstileResetKey((k) => k + 1);
+                    setStep('form');
+                    setError('');
+                  }}
+                  className="text-slate-400 dark:text-purple-400/70 hover:text-slate-600 dark:hover:text-purple-200 flex items-center gap-1 mt-1 text-[11px]"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                  Voltar para os dados cadastrais
+                </button>
+              </div>
+            </form>
+          ) : (
           <form onSubmit={handleSubmit} className="space-y-3">
             {/* Campo: Nome Completo */}
             <div>
@@ -402,10 +731,39 @@ export default function Register() {
                   className="w-full pl-10 pr-4 py-2.5 bg-white dark:bg-[#100c22] border border-purple-300 dark:border-purple-600 rounded-xl text-sm font-bold tracking-widest text-purple-700 dark:text-purple-300 placeholder-purple-300 dark:placeholder-purple-600 focus:outline-none focus:ring-2 focus:ring-purple-600 transition"
                 />
               </div>
-              <p className="text-[11px] text-purple-600/80 dark:text-purple-400/80 mt-1">
-                * Convite obrigatório gerado pela administração ou por um amigo.
-              </p>
+              {inviteStatus?.checking && (
+                <p className="text-[11px] text-purple-600 dark:text-purple-400 flex items-center gap-1.5 mt-1.5 font-medium">
+                  <span className="w-2.5 h-2.5 border-2 border-purple-600 border-t-transparent rounded-full animate-spin inline-block" />
+                  Verificando convite...
+                </p>
+              )}
+              {inviteStatus?.valid && (
+                <p className="text-[11px] text-emerald-600 dark:text-emerald-400 flex items-center gap-1.5 mt-1.5 font-bold">
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                  {inviteStatus.referrerName
+                    ? `Convite de ${inviteStatus.referrerName} aplicado!`
+                    : 'Código de convite oficial válido!'}
+                </p>
+              )}
+              {inviteStatus?.valid === false && (
+                <p className="text-[11px] text-rose-500 dark:text-rose-400 flex items-center gap-1.5 mt-1.5 font-medium">
+                  <AlertCircle className="w-3.5 h-3.5" />
+                  Código de convite não encontrado ou expirado.
+                </p>
+              )}
+              {!inviteStatus && (
+                <p className="text-[11px] text-purple-600/80 dark:text-purple-400/80 mt-1">
+                  * Insira o código de convite enviado por um amigo ou pela equipe.
+                </p>
+              )}
             </div>
+
+            <TurnstileWidget
+              onVerify={handleTurnstileVerify}
+              onExpire={handleTurnstileExpire}
+              theme={isDark ? 'dark' : 'light'}
+              resetKey={turnstileResetKey}
+            />
 
             {/* Botão de Conclusão */}
             <button
@@ -418,20 +776,21 @@ export default function Register() {
               ) : (
                 <>
                   <UserPlus className="w-4 h-4" />
-                  <span>Concluir Cadastro</span>
+                  <span>Criar minha conta</span>
                 </>
               )}
             </button>
           </form>
+          )}
 
           <div className="mt-4 pt-3.5 border-t border-purple-100 dark:border-purple-900/50 text-center">
             <p className="text-xs text-slate-600 dark:text-purple-300">
-              Já possui uma conta?{' '}
+              Já tem uma conta?{' '}
               <Link
                 to="/login"
                 className="font-bold text-purple-700 dark:text-purple-400 hover:underline"
               >
-                Fazer login
+                Entrar
               </Link>
             </p>
           </div>

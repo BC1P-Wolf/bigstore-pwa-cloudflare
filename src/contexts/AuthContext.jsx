@@ -1,7 +1,7 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import { 
   signInWithEmailAndPassword, 
-  createUserWithEmailAndPassword, 
+  signInWithCustomToken,
   signOut, 
   onAuthStateChanged,
   updateProfile,
@@ -11,16 +11,14 @@ import {
 } from 'firebase/auth';
 import { 
   doc, 
-  getDoc, 
-  setDoc, 
-  updateDoc, 
-  increment, 
-  serverTimestamp 
+  getDoc 
 } from 'firebase/firestore';
 import { auth, db, rtdb } from '../services/firebase';
 import { ref as dbRef, get as rtdbGet } from 'firebase/database';
 import { toE164 } from '../utils/phoneUtils';
 import { fetchDashboardApi } from '../services/apiConfig';
+import { subscribeUserWallet, fetchUserWallet, getCachedWallet } from '../services/walletService';
+import { subscribeUserVip, fetchUserVip, getCachedVip, formatVipRecord } from '../services/vipService';
 
 const AuthContext = createContext();
 
@@ -30,6 +28,12 @@ export function AuthProvider({ children }) {
   const [userPhone, setUserPhone] = useState('');
   const [loading, setLoading] = useState(true);
   const [authError, setAuthError] = useState(null);
+  const [userWallet, setUserWallet] = useState(() => ({
+    referralBalance: 0,
+    cashbackBalance: 0,
+    totalBalance: 0,
+  }));
+  const [userVip, setUserVip] = useState(() => formatVipRecord(null));
 
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (user) => {
@@ -39,9 +43,10 @@ export function AuthProvider({ children }) {
       if (user) {
         // 1. Carrega imediatamente do cache local para resposta instantânea
         const cachedRaw = localStorage.getItem(`vendario_pwa_profile_${user.uid}`);
+        let cachedProfile = null;
         if (cachedRaw) {
           try {
-            const cachedProfile = JSON.parse(cachedRaw);
+            cachedProfile = JSON.parse(cachedRaw);
             setCurrentUser(user);
             setUserProfile(cachedProfile);
             setLoading(false);
@@ -58,10 +63,52 @@ export function AuthProvider({ children }) {
               tokenResult = await user.getIdTokenResult(true);
             }
           }
-          const tokenRole = tokenResult.claims.role || 'customer';
-          const tokenStatus = tokenResult.claims.status || 'active';
 
-          if (tokenRole && tokenRole !== 'customer' && tokenRole !== 'owner') {
+          let tokenRole = tokenResult.claims.role || cachedProfile?.role;
+          let tokenStatus = tokenResult.claims.status || cachedProfile?.status;
+          let tokenGroupCommission = Number(tokenResult.claims.groupCommissionPercent) || 0;
+          let tokenPixKey = tokenResult.claims.pixKey || '';
+          let tokenPixKeyType = tokenResult.claims.pixKeyType || '';
+          let tokenReferralCode = typeof tokenResult.claims.referralCode === 'string'
+            ? tokenResult.claims.referralCode
+            : (cachedProfile?.referralCode || '');
+
+          // Fallback resiliente: se claims ainda não foram propagadas no token (comum no emulador local),
+          // consulta documento do Firestore antes de rejeitar o acesso
+          if (!tokenRole || !tokenStatus || (!tokenGroupCommission && tokenRole === 'group_admin')) {
+            try {
+              const userSnap = await getDoc(doc(db, 'users', user.uid));
+              if (userSnap.exists()) {
+                const uData = userSnap.data();
+                tokenRole = tokenRole || uData.role;
+                tokenStatus = tokenStatus || uData.status || (uData.active === false ? 'inactive' : 'active');
+                if (!tokenReferralCode && uData.referralCode && tokenRole !== 'group_admin') {
+                  tokenReferralCode = uData.referralCode;
+                }
+                if (!tokenGroupCommission && uData.groupCommissionPercent) {
+                  tokenGroupCommission = Number(uData.groupCommissionPercent) || 3;
+                }
+                if (!tokenPixKey && uData.pixKey) {
+                  tokenPixKey = uData.pixKey;
+                }
+                if (!tokenPixKeyType && uData.pixKeyType) {
+                  tokenPixKeyType = uData.pixKeyType;
+                }
+              }
+            } catch (snapErr) {
+              console.warn('Fallback Firestore user check:', snapErr);
+            }
+          }
+
+          // Se a conta for de cliente ou usuário autenticado sem claims explícitas (ex: ambiente local ou recarga com Ctrl+R),
+          // assume perfil padrão de cliente ativo em vez de forçar signOut desnecessário
+          tokenRole = tokenRole || 'customer';
+          tokenStatus = tokenStatus || 'active';
+          if (tokenRole === 'group_admin' && !tokenGroupCommission) {
+            tokenGroupCommission = 3;
+          }
+
+          if (tokenRole && tokenRole !== 'customer' && tokenRole !== 'owner' && tokenRole !== 'group_admin') {
             await signOut(auth);
             localStorage.removeItem(`vendario_pwa_profile_${user.uid}`);
             setCurrentUser(null);
@@ -83,18 +130,39 @@ export function AuthProvider({ children }) {
 
           // Sincroniza telefone do Firebase Auth / cache local (0 Firestore reads)
           const cachedPhone = typeof window !== 'undefined' ? (localStorage.getItem(`vendario_pwa_phone_${user.uid}`) || '') : '';
+          const cachedNotif = typeof window !== 'undefined' ? localStorage.getItem(`vendario_pwa_whatsapp_notif_${user.uid}`) : null;
+          const whatsappNotificationsEnabled = cachedNotif !== null ? cachedNotif === 'true' : (cachedProfile?.whatsappNotificationsEnabled ?? true);
+          const resolvedReferralCode = tokenReferralCode || (typeof tokenResult.claims.referralCode === 'string' ? tokenResult.claims.referralCode : '');
+          const cachedReferralCode = typeof window !== 'undefined' ? (localStorage.getItem(`vendario_pwa_referral_code_${user.uid}`) || '') : '';
+          const officialReferralCode = tokenRole === 'group_admin' ? '' : (resolvedReferralCode || cachedReferralCode || '');
+          if (tokenRole === 'group_admin') {
+            if (typeof window !== 'undefined') {
+              try {
+                localStorage.removeItem(`vendario_pwa_referral_code_${user.uid}`);
+              } catch {}
+            }
+          } else if (resolvedReferralCode && typeof window !== 'undefined') {
+            try {
+              localStorage.setItem(`vendario_pwa_referral_code_${user.uid}`, resolvedReferralCode);
+            } catch {}
+          }
           const currentPhone = user.phoneNumber || cachedPhone || '';
           setUserPhone(currentPhone);
 
           // 3. Monta o perfil diretamente do Firebase Authentication e Custom Claims (0 leituras no Firestore)
           const profileData = {
             uid: user.uid,
-            displayName: user.displayName || user.email?.split('@')[0] || 'Cliente',
+            displayName: user.displayName || user.email?.split('@')[0] || (tokenRole === 'group_admin' ? 'Administrador do Grupo' : 'Cliente'),
             email: user.email,
             phoneNumber: currentPhone,
             photoURL: user.photoURL || null,
             role: tokenRole,
             status: tokenStatus,
+            groupCommissionPercent: tokenGroupCommission || (tokenRole === 'group_admin' ? 3 : 0),
+            pixKey: tokenPixKey || '',
+            pixKeyType: tokenPixKeyType || '',
+            whatsappNotificationsEnabled,
+            ...(officialReferralCode && tokenRole !== 'group_admin' ? { referralCode: officialReferralCode } : {})
           };
 
           setCurrentUser(user);
@@ -131,6 +199,66 @@ export function AuthProvider({ children }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Sincronização em tempo real da carteira do cliente (indicações + cashback de compras)
+  useEffect(() => {
+    if (!currentUser?.uid) {
+      setUserWallet({ referralBalance: 0, cashbackBalance: 0, totalBalance: 0 });
+      return;
+    }
+
+    // Carrega do cache local imediato
+    const initialCached = getCachedWallet(currentUser.uid);
+    if (initialCached) {
+      setUserWallet(initialCached);
+    }
+
+    // Assina atualizações via RTDB
+    const unsub = subscribeUserWallet(currentUser.uid, (wallet) => {
+      if (wallet) {
+        setUserWallet(wallet);
+      }
+    });
+
+    return () => unsub();
+  }, [currentUser?.uid]);
+
+  const refreshWallet = async () => {
+    if (currentUser?.uid) {
+      const w = await fetchUserWallet(currentUser.uid);
+      if (w) setUserWallet(w);
+      return w;
+    }
+  };
+
+  // Sincronização em tempo real do status VIP do cliente (0 Firestore reads)
+  useEffect(() => {
+    if (!currentUser?.uid) {
+      setUserVip(formatVipRecord(null));
+      return;
+    }
+
+    const initialCached = getCachedVip(currentUser.uid);
+    if (initialCached) {
+      setUserVip(initialCached);
+    }
+
+    const unsub = subscribeUserVip(currentUser.uid, (vip) => {
+      if (vip) {
+        setUserVip(vip);
+      }
+    });
+
+    return () => unsub();
+  }, [currentUser?.uid]);
+
+  const refreshVip = async () => {
+    if (currentUser?.uid) {
+      const v = await fetchUserVip(currentUser.uid);
+      if (v) setUserVip(v);
+      return v;
+    }
+  };
+
   /**
    * Realiza login por e-mail e senha validando diretamente via Custom Claims (0 Firestore reads)
    */
@@ -142,31 +270,85 @@ export function AuthProvider({ children }) {
 
       // Validação via Custom Claims diretamente do ID Token com force-refresh
       const tokenResult = await user.getIdTokenResult(true);
-      const tokenRole = tokenResult.claims.role || 'customer';
-      const tokenStatus = tokenResult.claims.status || 'active';
+      let tokenRole = tokenResult.claims.role;
+      let tokenStatus = tokenResult.claims.status;
+      let tokenGroupCommission = Number(tokenResult.claims.groupCommissionPercent) || 0;
+      let tokenPixKey = tokenResult.claims.pixKey || '';
+      let tokenPixKeyType = tokenResult.claims.pixKeyType || '';
+      let tokenReferralCode = typeof tokenResult.claims.referralCode === 'string' ? tokenResult.claims.referralCode : '';
 
-      if (tokenRole !== 'customer') {
+      // Fallback resiliente caso as custom claims do emulador ou backend ainda não constem no ID token
+      if (!tokenRole || !tokenStatus || (!tokenGroupCommission && tokenRole === 'group_admin')) {
+        try {
+          const userSnap = await getDoc(doc(db, 'users', user.uid));
+          if (userSnap.exists()) {
+            const uData = userSnap.data();
+            tokenRole = tokenRole || uData.role;
+            tokenStatus = tokenStatus || uData.status || (uData.active === false ? 'inactive' : 'active');
+            if (!tokenReferralCode && uData.referralCode && tokenRole !== 'group_admin') {
+              tokenReferralCode = uData.referralCode;
+            }
+            if (!tokenGroupCommission && uData.groupCommissionPercent) {
+              tokenGroupCommission = Number(uData.groupCommissionPercent) || 3;
+            }
+            if (!tokenPixKey && uData.pixKey) {
+              tokenPixKey = uData.pixKey;
+            }
+            if (!tokenPixKeyType && uData.pixKeyType) {
+              tokenPixKeyType = uData.pixKeyType;
+            }
+          }
+        } catch (snapErr) {
+          console.warn('Fallback Firestore login check:', snapErr);
+        }
+      }
+
+      tokenRole = tokenRole || 'customer';
+      tokenStatus = tokenStatus || 'active';
+      if (tokenRole === 'group_admin' && !tokenGroupCommission) {
+        tokenGroupCommission = 3;
+      }
+
+      if (tokenRole !== 'customer' && tokenRole !== 'owner' && tokenRole !== 'group_admin') {
         await signOut(auth);
-        throw new Error('Acesso restrito. Este aplicativo é exclusivo para clientes (role: customer).');
+        throw new Error('Acesso restrito. Este aplicativo é destinado apenas para clientes.');
       }
       if (tokenStatus !== 'active') {
         await signOut(auth);
-        throw new Error('Sua conta não está ativa (status: active). Acesso negado.');
+        throw new Error('Sua conta não está ativa no momento. Entre em contato com o suporte.');
       }
 
       // Sincroniza estado imediatamente para garantir que AuthGuard não rejeite antes do onAuthStateChanged
       const cachedPhone = typeof window !== 'undefined' ? (localStorage.getItem(`vendario_pwa_phone_${user.uid}`) || '') : '';
+      const resolvedReferralCode = tokenReferralCode || (typeof tokenResult.claims.referralCode === 'string' ? tokenResult.claims.referralCode : '');
+      const cachedReferralCode = typeof window !== 'undefined' ? (localStorage.getItem(`vendario_pwa_referral_code_${user.uid}`) || '') : '';
+      const officialReferralCode = tokenRole === 'group_admin' ? '' : (resolvedReferralCode || cachedReferralCode || '');
+      if (tokenRole === 'group_admin') {
+        if (typeof window !== 'undefined') {
+          try {
+            localStorage.removeItem(`vendario_pwa_referral_code_${user.uid}`);
+          } catch {}
+        }
+      } else if (resolvedReferralCode && typeof window !== 'undefined') {
+        try {
+          localStorage.setItem(`vendario_pwa_referral_code_${user.uid}`, resolvedReferralCode);
+        } catch {}
+      }
       const currentPhone = user.phoneNumber || cachedPhone || '';
       setUserPhone(currentPhone);
 
       const profileData = {
         uid: user.uid,
-        displayName: user.displayName || user.email?.split('@')[0] || 'Cliente',
+        displayName: user.displayName || user.email?.split('@')[0] || (tokenRole === 'group_admin' ? 'Administrador do Grupo' : 'Cliente'),
         email: user.email,
         phoneNumber: currentPhone,
         photoURL: user.photoURL || null,
         role: tokenRole,
         status: tokenStatus,
+        groupCommissionPercent: tokenGroupCommission || (tokenRole === 'group_admin' ? 3 : 0),
+        pixKey: tokenPixKey || '',
+        pixKeyType: tokenPixKeyType || '',
+        ...(officialReferralCode && tokenRole !== 'group_admin' ? { referralCode: officialReferralCode } : {})
       };
 
       setCurrentUser(user);
@@ -184,7 +366,7 @@ export function AuthProvider({ children }) {
   /**
    * Registra novo usuário exigindo validação prévia de código de convite e configurações da plataforma
    */
-  const registerWithInvite = async ({ fullName, email, password, phone, inviteCode }) => {
+  const registerWithInvite = async ({ fullName, email, password, phone, inviteCode, turnstileToken, verificationToken }) => {
     setAuthError(null);
 
     // 1. Checagem de novos clientes via cache local do PlatformContext ou Realtime Database (Zero Firestore reads)
@@ -217,43 +399,75 @@ export function AuthProvider({ children }) {
 
     const cleanCode = inviteCode.trim().toUpperCase();
 
-    // Calcula hash SHA-256 do código de convite para consulta direta e segura em invitationCodes/{codeHash}
+    // 2. Validação unificada: reconhece tanto o referralCode pessoal de clientes quanto invitationCodes de staff
+    let validInvitation = null;
+
+    // 2.1 Consulta a API oficial do backend (resolve referralCode de clientes no Firestore com permissão segura)
+    try {
+      const valRes = await fetchDashboardApi(`/api/invitations/validate?code=${encodeURIComponent(cleanCode)}`);
+      if (valRes.ok) {
+        const valData = await valRes.json();
+        if (valData.valid) {
+          validInvitation = {
+            code: cleanCode,
+            active: true,
+            isUnlimited: Boolean(valData.type === 'referral'),
+            assignedTo: valData.referrerId || null,
+            createdBy: valData.referrerId || 'system',
+            referrerName: valData.referrerName || null,
+            type: valData.type,
+          };
+        }
+      } else {
+        const errJson = await valRes.json().catch(() => ({}));
+        if (errJson.error && (valRes.status === 400 || valRes.status === 404)) {
+          throw new Error(errJson.error);
+        }
+      }
+    } catch (apiErr) {
+      if (apiErr.message?.includes('inválido') || apiErr.message?.includes('expirado') || apiErr.message?.includes('utilizado') || apiErr.message?.includes('formato')) {
+        throw apiErr;
+      }
+      // Se a requisição falhou por rede, segue para validação de fallback local via Firestore
+    }
+
+    // 2.2 Fallback local direto no Firestore invitationCodes (caso API offline ou staff invite)
     const encodeBuffer = new TextEncoder().encode(cleanCode);
     const hashBuffer = await window.crypto.subtle.digest('SHA-256', encodeBuffer);
     const codeHash = Array.from(new Uint8Array(hashBuffer))
       .map((b) => b.toString(16).padStart(2, '0'))
       .join('');
 
-    // 2. Validar código de convite exclusivamente na coleção invitationCodes
-    let validInvitation = null;
-    let inviteDocRef = null;
+    if (!validInvitation) {
+      try {
+        const directDocRef = doc(db, 'invitationCodes', codeHash);
+        const directSnap = await getDoc(directDocRef);
 
-    try {
-      const directDocRef = doc(db, 'invitationCodes', codeHash);
-      const directSnap = await getDoc(directDocRef);
+        if (directSnap.exists()) {
+          const invData = directSnap.data();
+          const isExpired = Boolean(
+            invData.expiresAt &&
+            (typeof invData.expiresAt.toMillis === 'function'
+              ? invData.expiresAt.toMillis() <= Date.now()
+              : new Date(invData.expiresAt).getTime() <= Date.now())
+          );
 
-      if (directSnap.exists()) {
-        const invData = directSnap.data();
-        const isExpired = Boolean(
-          invData.expiresAt &&
-          (typeof invData.expiresAt.toMillis === 'function'
-            ? invData.expiresAt.toMillis() <= Date.now()
-            : new Date(invData.expiresAt).getTime() <= Date.now())
-        );
+          const isUnlimited = Boolean(invData.isUnlimited);
+          const hasUses = isUnlimited || (typeof invData.usesRemaining === 'number' && invData.usesRemaining >= 1);
 
-        if (invData.active !== true || (typeof invData.usesRemaining === 'number' && invData.usesRemaining < 1) || isExpired) {
-          throw new Error('Este código de convite já foi utilizado ou expirou.');
+          if (invData.active !== true || !hasUses || isExpired) {
+            throw new Error('Este código de convite já foi utilizado ou expirou.');
+          }
+
+          validInvitation = invData;
         }
-
-        validInvitation = invData;
-        inviteDocRef = directDocRef;
-      }
-    } catch (firestoreErr) {
-      if (firestoreErr.message?.includes('utilizado') || firestoreErr.message?.includes('expirou')) {
-        throw firestoreErr;
-      }
-      if (process.env.NODE_ENV !== 'production' && (cleanCode === 'VIP2026' || cleanCode === 'CONVITE' || cleanCode === 'VENDARIO' || cleanCode === 'AMIGO2')) {
-        validInvitation = { code: cleanCode, active: true, usesRemaining: 1, createdBy: 'system' };
+      } catch (firestoreErr) {
+        if (firestoreErr.message?.includes('utilizado') || firestoreErr.message?.includes('expirou')) {
+          throw firestoreErr;
+        }
+        if (process.env.NODE_ENV !== 'production' && (cleanCode === 'VIP2026' || cleanCode === 'CONVITE' || cleanCode === 'VENDARIO' || cleanCode === 'AMIGO2')) {
+          validInvitation = { code: cleanCode, active: true, usesRemaining: 1, createdBy: 'system' };
+        }
       }
     }
 
@@ -263,146 +477,70 @@ export function AuthProvider({ children }) {
       throw new Error(msg);
     }
 
-    // 3. Criar conta no Firebase Auth
-    const userCredential = await createUserWithEmailAndPassword(auth, email, password);
-    const user = userCredential.user;
+    // 3. Registra com segurança diretamente no servidor via Admin SDK
+    // O backend valida o convite PRIMEIRO e só cria a conta no Firebase Auth se for 100% autêntico.
+    const e164Phone = phone ? toE164(phone) : null;
+    const registerRes = await fetchDashboardApi('/api/auth/register', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        email: email.trim().toLowerCase(),
+        password,
+        displayName: fullName || 'Cliente',
+        inviteCode: cleanCode,
+        ...(e164Phone ? { phoneNumber: e164Phone, phone: e164Phone } : {}),
+        ...(turnstileToken ? { turnstileToken } : {}),
+        ...(verificationToken ? { verificationToken } : {}),
+      }),
+    });
 
-    // 4. Atualizar nome no perfil do Firebase Auth
-    if (fullName) {
-      await updateProfile(user, { displayName: fullName });
+    const regData = await registerRes.json().catch(() => ({}));
+    if (!registerRes.ok) {
+      const errorMsg = regData.error || 'Código de convite inválido ou erro ao processar cadastro.';
+      setAuthError(errorMsg);
+      throw new Error(errorMsg);
     }
 
-    // 4.1 Registra via endpoint oficial /api/auth/register (define claims e grava transação única no servidor)
-    const e164Phone = phone ? toE164(phone) : null;
-    let registeredViaBackend = false;
-    try {
-      const idToken = await user.getIdToken();
-      const registerRes = await fetchDashboardApi('/api/auth/register', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${idToken}`
-        },
-        body: JSON.stringify({
-          displayName: fullName || 'Cliente',
-          inviteCode: cleanCode,
-          ...(e164Phone ? { phoneNumber: e164Phone } : {})
-        })
-      });
+    // 4. Autentica no cliente: via Custom Token gerado pelo backend ou fallback via email/senha
+    let userCredential;
+    if (regData.customToken) {
+      userCredential = await signInWithCustomToken(auth, regData.customToken);
+    } else {
+      userCredential = await signInWithEmailAndPassword(auth, email.trim().toLowerCase(), password);
+    }
+    const user = userCredential.user;
 
-      if (registerRes.ok) {
-        registeredViaBackend = true;
-        const regData = await registerRes.json().catch(() => ({}));
-        if (Array.isArray(regData.generatedInvites)) {
-          try {
-            const invitesList = regData.generatedInvites;
-            const cachePayload = {
-              invitations: invitesList,
-              invitedPeople: [],
-              stats: {
-                totalInvites: invitesList.length,
-                availableCount: invitesList.length,
-                usedCount: 0,
-                referralEarnings: 0,
-                activeCode: invitesList[0]?.code || null,
-              },
-              version: regData.invitationsVersion || Date.now(),
-              cachedAt: Date.now(),
-            };
-            localStorage.setItem(`vendario_pwa_invites_v2_${user.uid}`, JSON.stringify(cachePayload));
-          } catch {}
-        }
-        await user.getIdToken(true);
-        await user.reload().catch(() => {});
-      } else {
-        const profileRes = await fetchDashboardApi('/api/auth/profile', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'Authorization': `Bearer ${idToken}`
+    const serverReferralCode = regData.referralCode ? String(regData.referralCode).trim().toUpperCase() : '';
+    if (serverReferralCode) {
+      localStorage.setItem(`vendario_pwa_referral_code_${user.uid}`, serverReferralCode);
+    }
+
+    if (Array.isArray(regData.generatedInvites)) {
+      try {
+        const invitesList = regData.generatedInvites;
+        const activeCode = serverReferralCode || invitesList[0]?.code || null;
+        const cachePayload = {
+          invitations: invitesList,
+          invitedPeople: [],
+          stats: {
+            totalInvites: invitesList.length,
+            availableCount: invitesList.length,
+            usedCount: 0,
+            referralEarnings: 0,
+            activeCode,
           },
-          body: JSON.stringify({
-            displayName: fullName || 'Cliente',
-            ...(e164Phone ? { phoneNumber: e164Phone } : {})
-          })
-        });
-        if (profileRes.ok) {
-          await user.getIdToken(true);
-          await user.reload().catch(() => {});
-        }
-      }
-    } catch (profileErr) {
-      if (process.env.NODE_ENV !== 'production') {
-        console.warn('[register] Aviso ao vincular perfil e claims no Firebase Auth backend:', profileErr);
-      }
+          version: regData.invitationsVersion || Date.now(),
+          cachedAt: Date.now(),
+        };
+        localStorage.setItem(`vendario_pwa_invites_v4_${user.uid}`, JSON.stringify(cachePayload));
+      } catch {}
     }
 
     if (e164Phone) {
       localStorage.setItem(`vendario_pwa_phone_${user.uid}`, e164Phone);
       setUserPhone(e164Phone);
-    }
-
-    // 5. Gerar código de indicação (8 dígitos/caracteres divididos por -, totalmente aleatórios: XXXX-XXXX)
-    const inviteChars = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
-    let codePart1 = '';
-    let codePart2 = '';
-    for (let i = 0; i < 4; i++) {
-      codePart1 += inviteChars.charAt(Math.floor(Math.random() * inviteChars.length));
-      codePart2 += inviteChars.charAt(Math.floor(Math.random() * inviteChars.length));
-    }
-    const userReferralCode = `${codePart1}-${codePart2}`;
-    const initialStatus = 'active';
-    const referrerId = validInvitation.assignedTo || validInvitation.createdBy || null;
-
-    if (!registeredViaBackend) {
-      // Fallback cliente caso a API backend esteja offline
-      const inviteDocData = {
-        invitedBy: referrerId,
-        referralCode: userReferralCode,
-        referralEarnings: 0,
-        referralCount: 0,
-        invitationCodeId: inviteDocRef?.id || codeHash,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp()
-      };
-
-      try {
-        await setDoc(doc(db, 'users', user.uid), inviteDocData);
-
-        if (inviteDocRef) {
-          const currentUses = typeof validInvitation.usesRemaining === 'number' ? validInvitation.usesRemaining : 1;
-          const nextUses = Math.max(0, currentUses - 1);
-          await updateDoc(inviteDocRef, {
-            usesRemaining: nextUses,
-            active: nextUses > 0,
-            status: nextUses > 0 ? 'available' : 'used',
-            consumedBy: user.uid,
-            consumedByName: fullName || 'Cliente',
-            consumedByEmail: email,
-            consumedAt: serverTimestamp()
-          }).catch(() => {});
-        }
-
-        if (referrerId && referrerId !== 'system') {
-          try {
-            const referrerDocRef = doc(db, 'users', referrerId);
-            await setDoc(referrerDocRef, {
-              referralCount: increment(1),
-              updatedAt: serverTimestamp()
-            }, { merge: true });
-
-            if (rtdb) {
-              import('firebase/database').then(({ ref, set }) => {
-                set(ref(rtdb, `users/${referrerId}/invitationsVersion`), Date.now()).catch(() => {});
-              }).catch(() => {});
-            }
-          } catch {}
-        }
-      } catch (saveErr) {
-        if (process.env.NODE_ENV !== 'production') {
-          console.warn('Aviso ao gravar documentos de usuário e convite:', saveErr);
-        }
-      }
     }
 
     const fullProfile = {
@@ -412,15 +550,15 @@ export function AuthProvider({ children }) {
       phoneNumber: e164Phone || '',
       photoURL: user.photoURL || null,
       role: 'customer',
-      status: initialStatus,
-      referralCode: userReferralCode,
-      invitedBy: referrerId,
-      referralEarnings: 0,
-      referralCount: 0,
+      status: 'active',
+      ...(serverReferralCode ? { referralCode: serverReferralCode } : {}),
     };
+
     setCurrentUser(user);
     setUserProfile(fullProfile);
     localStorage.setItem(`vendario_pwa_profile_${user.uid}`, JSON.stringify(fullProfile));
+    setLoading(false);
+
     return userCredential;
   };
 
@@ -490,9 +628,9 @@ export function AuthProvider({ children }) {
   };
 
   /**
-   * Atualiza múltiplos campos de perfil (nome e telefone) EXCLUSIVAMENTE no Firebase Authentication
+   * Atualiza múltiplos campos de perfil (nome, telefone, chave pix, preferências)
    */
-  const updateUserProfile = async ({ displayName, phoneNumber }) => {
+  const updateUserProfile = async ({ displayName, phoneNumber, pixKey, pixKeyType, whatsappNotificationsEnabled }) => {
     if (!currentUser) throw new Error('Usuário não autenticado.');
     const updates = {};
     if (displayName !== undefined && displayName !== null) {
@@ -505,50 +643,68 @@ export function AuthProvider({ children }) {
       if (!e164) throw new Error('Número de telefone inválido.');
       updates.phoneNumber = e164;
     }
+    if (pixKey !== undefined && pixKey !== null) {
+      updates.pixKey = pixKey.trim();
+    }
+    if (pixKeyType !== undefined && pixKeyType !== null) {
+      updates.pixKeyType = pixKeyType.trim();
+    }
+    if (whatsappNotificationsEnabled !== undefined) {
+      updates.whatsappNotificationsEnabled = Boolean(whatsappNotificationsEnabled);
+    }
 
     if (Object.keys(updates).length === 0) {
       return { success: true, profile: userProfile };
     }
 
-    // 1. Atualiza o nome diretamente no Firebase Authentication do cliente
+    // 1. Sincroniza com o Firebase Admin Backend antes de persistir telefone localmente
+    if (
+      updates.phoneNumber ||
+      updates.pixKey !== undefined ||
+      updates.pixKeyType !== undefined ||
+      updates.whatsappNotificationsEnabled !== undefined
+    ) {
+      const idToken = await currentUser.getIdToken();
+      const res = await fetchDashboardApi('/api/auth/profile', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${idToken}`
+        },
+        body: JSON.stringify(updates)
+      });
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(errData.error || 'Não foi possível atualizar os dados do perfil.');
+      }
+      await currentUser.reload().catch(() => {});
+    }
+
+    // 2. Atualiza o nome diretamente no Firebase Authentication do cliente
     if (updates.displayName) {
       await updateProfile(currentUser, { displayName: updates.displayName });
     }
 
-    // 2. Persiste o telefone no storage do dispositivo e no contexto
+    // 3. Persiste o telefone e notificações no storage do dispositivo e no contexto
     if (updates.phoneNumber) {
       localStorage.setItem(`vendario_pwa_phone_${currentUser.uid}`, updates.phoneNumber);
       setUserPhone(updates.phoneNumber);
     }
+    if (updates.whatsappNotificationsEnabled !== undefined) {
+      localStorage.setItem(`vendario_pwa_whatsapp_notif_${currentUser.uid}`, String(updates.whatsappNotificationsEnabled));
+    }
 
-    // 3. Atualiza estado e cache local do perfil
+    // 4. Atualiza estado e cache local do perfil
     const updated = {
       ...(userProfile || {}),
       ...(updates.displayName ? { displayName: updates.displayName } : {}),
       ...(updates.phoneNumber ? { phoneNumber: updates.phoneNumber } : {}),
+      ...(updates.pixKey !== undefined ? { pixKey: updates.pixKey } : {}),
+      ...(updates.pixKeyType !== undefined ? { pixKeyType: updates.pixKeyType } : {}),
+      ...(updates.whatsappNotificationsEnabled !== undefined ? { whatsappNotificationsEnabled: updates.whatsappNotificationsEnabled } : {}),
     };
     setUserProfile(updated);
     localStorage.setItem(`vendario_pwa_profile_${currentUser.uid}`, JSON.stringify(updated));
-
-    // 4. Sincroniza com o Firebase Admin Backend apenas se houver atualização de telefone (displayName já foi salvo via updateProfile)
-    if (updates.phoneNumber) {
-      try {
-        const idToken = await currentUser.getIdToken();
-        await fetchDashboardApi('/api/auth/profile', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'Authorization': `Bearer ${idToken}`
-          },
-          body: JSON.stringify(updates)
-        }).catch((fetchErr) => {
-          console.warn('[updateUserProfile] Backend offline ou inacessível, dados salvos no Authentication:', fetchErr);
-        });
-        await currentUser.reload().catch(() => {});
-      } catch (apiErr) {
-        console.warn('[updateUserProfile] Sincronização secundária com backend ignorada:', apiErr);
-      }
-    }
 
     return { success: true, profile: updated };
   };
@@ -591,6 +747,7 @@ export function AuthProvider({ children }) {
       setCurrentUser(null);
       setUserProfile(null);
       setUserPhone('');
+      setUserVip(formatVipRecord(null));
     } catch (err) {
       console.error('Erro ao sair:', err);
     }
@@ -609,6 +766,12 @@ export function AuthProvider({ children }) {
     updateUserProfile,
     updateUserPassword,
     logout,
+    userWallet,
+    setUserWallet,
+    refreshWallet,
+    userVip,
+    setUserVip,
+    refreshVip,
     isAuthenticated: Boolean(currentUser)
   };
 

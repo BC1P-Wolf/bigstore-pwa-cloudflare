@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useAuth } from '../contexts/AuthContext';
 import { 
   Gift, 
@@ -8,27 +8,36 @@ import {
   Users, 
   Wallet, 
   ArrowLeft,
-  CheckCircle2,
   Sparkles,
   MessageCircle,
-  Ticket,
-  UserCheck,
-  AlertCircle
+  UserCheck
 } from 'lucide-react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { 
   loadUserInvitations, 
   getCachedInvitations 
 } from '../services/invitationsCache';
 import { getPwaPublicOrigin } from '../services/apiConfig';
+import { formatPersonName } from '../utils/textUtils';
 
 export default function Referrals() {
-  const { currentUser, userProfile } = useAuth();
+  const { currentUser, userProfile, userWallet } = useAuth();
+  const navigate = useNavigate();
   const [copiedCode, setCopiedCode] = useState(null);
-  const [activeTab, setActiveTab] = useState('invited'); // 'invited' | 'codes'
 
-  // Estado sincronizado com cache local persistente (sem códigos sintéticos ilimitados)
+  // Administrador de Grupo não participa do programa de indicação; redireciona para a tela exclusiva de saldo
+  useEffect(() => {
+    if (userProfile?.role === 'group_admin') {
+      navigate('/saldo', { replace: true });
+    }
+  }, [userProfile, navigate]);
+
+  // Estado sincronizado com Custom Claims do usuário e cache local persistente
+  const verifiedReferralCode = userProfile?.referralCode || (typeof window !== 'undefined' && currentUser?.uid ? localStorage.getItem(`vendario_pwa_referral_code_${currentUser.uid}`) : null);
   const initialCache = currentUser?.uid ? getCachedInvitations(currentUser.uid) : null;
+  if (initialCache && !initialCache.stats?.activeCode && verifiedReferralCode) {
+    initialCache.stats = { ...(initialCache.stats || {}), activeCode: verifiedReferralCode };
+  }
   const [data, setData] = useState(() => initialCache || {
     invitations: [],
     invitedPeople: [],
@@ -37,9 +46,12 @@ export default function Referrals() {
       availableCount: 0,
       usedCount: userProfile?.referralCount || 0,
       referralEarnings: Number(userProfile?.referralEarnings || 0),
-      activeCode: null
+      activeCode: verifiedReferralCode || null
     }
   });
+
+  const userProfileRef = useRef(userProfile);
+  userProfileRef.current = userProfile;
 
   useEffect(() => {
     if (!currentUser?.uid) return;
@@ -47,7 +59,7 @@ export default function Referrals() {
     let mounted = true;
 
     const syncInvitations = () => {
-      void loadUserInvitations(currentUser.uid, userProfile, (updated) => {
+      void loadUserInvitations(currentUser.uid, userProfileRef.current, (updated) => {
         if (mounted && updated) {
           setData(updated);
         }
@@ -69,7 +81,7 @@ export default function Referrals() {
       mounted = false;
       document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
-  }, [currentUser?.uid, userProfile]);
+  }, [currentUser?.uid, userProfile?.referralCode, userProfile?.referralCount]);
 
   const invitationsList = data.invitations || [];
   // Restringe a exibição de convites e pessoas convidadas a no máximo 10
@@ -78,7 +90,7 @@ export default function Referrals() {
 
   // Convite real ativo disponível gerado pelo dashboard (usando domínio oficial https://mobile.vendario.net)
   const pwaPublicOrigin = getPwaPublicOrigin();
-  const activeCode = data.stats?.activeCode || displayedInvitations.find((i) => i.status === 'available')?.code || null;
+  const activeCode = data.stats?.activeCode || userProfile?.referralCode || verifiedReferralCode || displayedInvitations.find((i) => i.status === 'available')?.code || null;
   const referralLink = activeCode ? `${pwaPublicOrigin}/register?invite=${encodeURIComponent(activeCode)}` : '';
 
   const handleCopy = async (text, id = 'primary') => {
@@ -102,7 +114,7 @@ export default function Referrals() {
   const handleShareWhatsApp = (codeToShare = activeCode) => {
     if (!codeToShare) return;
     const link = `${pwaPublicOrigin}/register?invite=${encodeURIComponent(codeToShare)}`;
-    const text = `🎉 Olá! Estou te enviando um convite exclusivo do Vendário!\n\nUse o código *${codeToShare}* para cadastrar-se e aproveitar nossas ofertas e serviços:\n👉 ${link}`;
+    const text = `Olá! Acesse o Vendário pelo meu link de convite:\n👉 ${link}\n\nOu use o código *${codeToShare}* ao criar sua conta.`;
     const url = `https://api.whatsapp.com/send?text=${encodeURIComponent(text)}`;
     window.open(url, '_blank');
   };
@@ -111,14 +123,25 @@ export default function Referrals() {
     if (!activeCode || !referralLink) return;
     if (navigator.share) {
       navigator.share({
-        title: 'Convite Exclusivo Vendário',
-        text: `Cadastre-se no Vendário usando meu código de convite ${activeCode} e aproveite ofertas exclusivas!`,
+        title: 'Convite para o Vendário',
+        text: `Cadastre-se no Vendário com meu código ${activeCode} e confira as novidades!`,
         url: referralLink,
       }).catch(() => {});
     } else {
       handleCopy(referralLink, 'link');
     }
   };
+
+  if (userProfile?.role === 'group_admin') {
+    return (
+      <div className="flex flex-col items-center justify-center min-h-[50vh] p-6 text-center">
+        <div className="w-10 h-10 border-3 border-purple-600 border-t-transparent rounded-full animate-spin mb-4" />
+        <p className="text-sm font-semibold text-slate-700 dark:text-purple-300">
+          Redirecionando para seu saldo de comissões...
+        </p>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-4 animate-in fade-in duration-200">
@@ -132,10 +155,10 @@ export default function Referrals() {
         </Link>
         <div>
           <h1 className="text-lg font-bold text-slate-900 dark:text-white">
-            Programa de Convites
+            Indique e Ganhe
           </h1>
           <p className="text-xs text-slate-500 dark:text-purple-400">
-            Acompanhe seus convidados e comissões em tempo real
+            Acompanhe seus amigos convidados e seus ganhos em comissões
           </p>
         </div>
       </div>
@@ -149,16 +172,16 @@ export default function Referrals() {
             <Gift className="w-5 h-5 text-purple-200" />
           </div>
           <span className="text-[10px] font-bold uppercase tracking-wider bg-white/20 px-2.5 py-0.5 rounded-full text-purple-100">
-            Comissão de 2%
+            2% de comissão
           </span>
         </div>
 
         <h2 className="text-lg font-black leading-snug">
-          Ganhe <span className="text-amber-300 text-xl font-extrabold">2%</span> de todas as compras dos seus convidados!
+          Ganhe <span className="text-amber-300 text-xl font-extrabold">2%</span> em dinheiro em cada compra dos seus amigos!
         </h2>
 
         <p className="text-xs text-purple-200/90 mt-1 leading-relaxed">
-          Toda compra realizada por quem usar seu convite credita comissão automática direto na sua carteira.
+          Sempre que alguém comprar usando o seu convite, 2% do valor cai direto no seu saldo para você usar como quiser.
         </p>
       </div>
 
@@ -167,7 +190,7 @@ export default function Referrals() {
         <div className="flex items-center justify-between">
           <span className="text-xs font-bold text-slate-700 dark:text-purple-300 uppercase tracking-wider flex items-center gap-1.5">
             <Sparkles className="w-3.5 h-3.5 text-amber-500" />
-            <span>Seu Convite para Compartilhar</span>
+            <span>Seu link e código de convite</span>
           </span>
           <span
             className={`text-[11px] font-bold px-2 py-0.5 rounded-full ${
@@ -176,9 +199,7 @@ export default function Referrals() {
                 : 'text-amber-600 dark:text-amber-400 bg-amber-500/10'
             }`}
           >
-            {activeCode
-              ? `Disponível (${data.stats?.availableCount || 1} restante${(data.stats?.availableCount || 1) > 1 ? 's' : ''})`
-              : '0 Convites Disponíveis'}
+            {activeCode ? 'Convite Ilimitado' : 'Carregando Convite...'}
           </span>
         </div>
 
@@ -195,7 +216,7 @@ export default function Referrals() {
                   : 'text-slate-400 dark:text-slate-500 text-base'
               }`}
             >
-              {activeCode || 'Sem convite disponível'}
+              {activeCode || 'Carregando...'}
             </span>
           </div>
 
@@ -214,16 +235,6 @@ export default function Referrals() {
             <span>{copiedCode === 'primary' ? 'Copiado!' : 'Copiar'}</span>
           </button>
         </div>
-
-        {/* Aviso caso não haja convites atribuídos */}
-        {!activeCode && (
-          <div className="p-2.5 bg-amber-500/10 border border-amber-500/20 rounded-xl flex items-start gap-2 text-xs text-amber-700 dark:text-amber-300">
-            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-            <span>
-              Você não possui convites disponíveis no momento. Solicite novos convites à administração para compartilhar.
-            </span>
-          </div>
-        )}
 
         {/* Botões de Ação Direta (WhatsApp e Compartilhar) */}
         <div className="grid grid-cols-2 gap-2 pt-1">
@@ -257,252 +268,116 @@ export default function Referrals() {
         </div>
       </div>
 
-      {/* Estatísticas Rápidas */}
-      <div className="grid grid-cols-3 gap-2">
-        <div className="bg-white dark:bg-[#16122c] border border-purple-100 dark:border-purple-900/60 rounded-2xl p-3 text-center shadow-sm">
-          <div className="w-7 h-7 rounded-xl bg-purple-100 dark:bg-purple-900/50 flex items-center justify-center text-purple-600 dark:text-purple-300 mx-auto mb-1">
-            <Users className="w-3.5 h-3.5" />
+      {/* Estatísticas Rápidas (2 Cards) */}
+      <div className="grid grid-cols-2 gap-3">
+        <div className="bg-white dark:bg-[#16122c] border border-purple-100 dark:border-purple-900/60 rounded-2xl p-3.5 shadow-sm">
+          <div className="flex items-center gap-2 mb-1.5">
+            <div className="w-7 h-7 rounded-xl bg-purple-100 dark:bg-purple-900/50 flex items-center justify-center text-purple-600 dark:text-purple-300">
+              <Users className="w-3.5 h-3.5" />
+            </div>
+            <span className="text-xs font-semibold text-slate-500 dark:text-purple-400">Amigos Cadastrados</span>
           </div>
-          <span className="text-[10px] text-slate-500 dark:text-purple-400 block">Convidados</span>
-          <span className="text-base font-black text-slate-900 dark:text-white">
+          <span className="text-xl font-black text-slate-900 dark:text-white">
             {data.stats?.usedCount ?? displayedInvitedPeople.length}
           </span>
         </div>
 
-        <div className="bg-white dark:bg-[#16122c] border border-purple-100 dark:border-purple-900/60 rounded-2xl p-3 text-center shadow-sm">
-          <div className="w-7 h-7 rounded-xl bg-purple-100 dark:bg-purple-900/50 flex items-center justify-center text-purple-600 dark:text-purple-300 mx-auto mb-1">
-            <Ticket className="w-3.5 h-3.5" />
+        <div className="bg-white dark:bg-[#16122c] border border-purple-100 dark:border-purple-900/60 rounded-2xl p-3.5 shadow-sm">
+          <div className="flex items-center gap-2 mb-1.5">
+            <div className="w-7 h-7 rounded-xl bg-purple-100 dark:bg-purple-900/50 flex items-center justify-center text-purple-600 dark:text-purple-300">
+              <Wallet className="w-3.5 h-3.5" />
+            </div>
+            <span className="text-xs font-semibold text-slate-500 dark:text-purple-400">Saldo de Comissões</span>
           </div>
-          <span className="text-[10px] text-slate-500 dark:text-purple-400 block">Disponíveis</span>
-          <span className="text-base font-black text-slate-900 dark:text-white">
-            {data.stats?.availableCount ?? 0}
-          </span>
-        </div>
-
-        <div className="bg-white dark:bg-[#16122c] border border-purple-100 dark:border-purple-900/60 rounded-2xl p-3 text-center shadow-sm">
-          <div className="w-7 h-7 rounded-xl bg-purple-100 dark:bg-purple-900/50 flex items-center justify-center text-purple-600 dark:text-purple-300 mx-auto mb-1">
-            <Wallet className="w-3.5 h-3.5" />
-          </div>
-          <span className="text-[10px] text-slate-500 dark:text-purple-400 block">Ganhos (2%)</span>
-          <span className="text-base font-black text-purple-700 dark:text-purple-300 truncate block">
-            R$ {Number(data.stats?.referralEarnings || 0).toFixed(2)}
+          <span className="text-xl font-black text-purple-700 dark:text-purple-300 truncate block">
+            R$ {Number(userWallet?.referralBalance ?? data.stats?.referralEarnings ?? 0).toFixed(2)}
           </span>
         </div>
       </div>
 
-      {/* ─── Abas de Navegação (Convidados vs Lista de Códigos) ─── */}
-      <div className="flex items-center gap-2 border-b border-purple-100 dark:border-purple-900/40 pb-2">
-        <button
-          type="button"
-          onClick={() => setActiveTab('invited')}
-          className={`px-3 py-1.5 rounded-xl text-xs font-bold transition flex items-center gap-1.5 ${
-            activeTab === 'invited'
-              ? 'bg-purple-600 text-white shadow-md shadow-purple-600/30'
-              : 'bg-white dark:bg-[#16122c] text-slate-600 dark:text-purple-300 border border-purple-100 dark:border-purple-900/50'
-          }`}
-        >
-          <UserCheck className="w-3.5 h-3.5" />
-          <span>Convidados</span>
+      {/* ─── Lista de Amigos Convidados (Exibição Direta sem abas desnecessárias) ─── */}
+      <div className="space-y-3 pt-1">
+        <div className="flex items-center justify-between px-1">
+          <h3 className="text-xs font-bold text-slate-800 dark:text-purple-200 uppercase tracking-wider flex items-center gap-1.5">
+            <UserCheck className="w-4 h-4 text-purple-600 dark:text-purple-400" />
+            <span>Amigos Convidados</span>
+          </h3>
           {displayedInvitedPeople.length > 0 && (
-            <span className="px-1.5 py-0.2 rounded-full text-[10px] font-extrabold bg-white/20 text-white">
-              {displayedInvitedPeople.length}
+            <span className="text-[11px] text-slate-400 dark:text-purple-400">
+              {displayedInvitedPeople.length} {displayedInvitedPeople.length === 1 ? 'amigo' : 'amigos'}
             </span>
           )}
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setActiveTab('codes')}
-          className={`px-3 py-1.5 rounded-xl text-xs font-bold transition flex items-center gap-1.5 ${
-            activeTab === 'codes'
-              ? 'bg-purple-600 text-white shadow-md shadow-purple-600/30'
-              : 'bg-white dark:bg-[#16122c] text-slate-600 dark:text-purple-300 border border-purple-100 dark:border-purple-900/50'
-          }`}
-        >
-          <Ticket className="w-3.5 h-3.5" />
-          <span>Meus Convites</span>
-          <span className="px-1.5 py-0.2 rounded-full text-[10px] font-extrabold bg-purple-100 dark:bg-purple-900/60 text-purple-700 dark:text-purple-300">
-            {displayedInvitations.length}
-          </span>
-        </button>
-      </div>
-
-      {/* ─── Conteúdo da Aba 1: Convidados (Máximo de 10 exibidos) ─── */}
-      {activeTab === 'invited' && (
-        <div className="space-y-2.5">
-          {displayedInvitedPeople.length === 0 ? (
-            <div className="py-8 text-center bg-white dark:bg-[#16122c] rounded-3xl border border-purple-100 dark:border-purple-900/50 p-6 space-y-2">
-              <div className="w-12 h-12 bg-purple-50 dark:bg-purple-950/50 rounded-2xl flex items-center justify-center mx-auto text-purple-600 dark:text-purple-400">
-                <Users className="w-6 h-6" />
-              </div>
-              <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-                Nenhum convidado utilizou seus convites ainda
-              </h3>
-              <p className="text-xs text-slate-500 dark:text-purple-300/80 max-w-xs mx-auto">
-                Assim que seus convidados se cadastrarem com seu código, eles aparecerão aqui.
-              </p>
-              {activeCode && (
-                <button
-                  type="button"
-                  onClick={() => handleShareWhatsApp(activeCode)}
-                  className="mt-2 inline-flex items-center gap-1.5 py-2 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs shadow-md shadow-emerald-600/20 transition active:scale-95"
-                >
-                  <MessageCircle className="w-3.5 h-3.5" />
-                  <span>Enviar Convite no WhatsApp</span>
-                </button>
-              )}
-            </div>
-          ) : (
-            <div className="space-y-2">
-              <div className="flex items-center justify-between px-1 text-[11px] text-slate-400 dark:text-purple-400">
-                <span>Exibindo os convidados mais recentes (máximo 10)</span>
-                <span>{displayedInvitedPeople.length} de {data.stats?.usedCount || displayedInvitedPeople.length}</span>
-              </div>
-              {displayedInvitedPeople.map((person) => {
-                const initials = person.name
-                  ? person.name.split(' ').slice(0, 2).map((n) => n[0]).join('').toUpperCase()
-                  : 'C';
-                const dateStr = person.joinedAt
-                  ? new Date(person.joinedAt).toLocaleDateString('pt-BR')
-                  : 'Recentemente';
-
-                return (
-                  <div
-                    key={person.id}
-                    className="p-3 bg-white dark:bg-[#16122c] border border-purple-100 dark:border-purple-900/60 rounded-2xl shadow-sm flex items-center justify-between gap-3"
-                  >
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <div className="w-9 h-9 rounded-xl bg-purple-100 dark:bg-purple-900/60 text-purple-700 dark:text-purple-300 font-bold text-xs flex items-center justify-center shrink-0">
-                        {initials}
-                      </div>
-                      <div className="min-w-0">
-                        <h4 className="text-xs font-bold text-slate-900 dark:text-white truncate">
-                          {person.name}
-                        </h4>
-                        <div className="flex items-center gap-1.5 text-[10px] text-slate-400 dark:text-purple-400">
-                          {person.email && <span className="truncate">{person.email}</span>}
-                          {person.email && <span>•</span>}
-                          <span>Entrou em {dateStr}</span>
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="text-right shrink-0">
-                      <span className="text-[10px] font-bold text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded-full inline-block">
-                        Ativo
-                      </span>
-                      {person.codeUsed && (
-                        <span className="text-[9px] font-mono text-slate-400 dark:text-purple-400 block mt-0.5">
-                          via {person.codeUsed}
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
         </div>
-      )}
 
-      {/* ─── Conteúdo da Aba 2: Meus Convites Reais da Dashboard (Máximo de 10) ─── */}
-      {activeTab === 'codes' && (
-        <div className="space-y-2">
-          {displayedInvitations.length === 0 ? (
-            <div className="py-8 text-center bg-white dark:bg-[#16122c] rounded-3xl border border-purple-100 dark:border-purple-900/50 p-6 space-y-2">
-              <div className="w-12 h-12 bg-purple-50 dark:bg-purple-950/50 rounded-2xl flex items-center justify-center mx-auto text-purple-600 dark:text-purple-400">
-                <Ticket className="w-6 h-6" />
-              </div>
-              <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-                Nenhum convite atribuído à sua conta
-              </h3>
-              <p className="text-xs text-slate-500 dark:text-purple-300/80 max-w-xs mx-auto">
-                A administração do sistema gera e atribui convites diretamente para você. Entre em contato para solicitar.
-              </p>
+        {displayedInvitedPeople.length === 0 ? (
+          <div className="py-8 text-center bg-white dark:bg-[#16122c] rounded-3xl border border-purple-100 dark:border-purple-900/50 p-6 space-y-2">
+            <div className="w-12 h-12 bg-purple-50 dark:bg-purple-950/50 rounded-2xl flex items-center justify-center mx-auto text-purple-600 dark:text-purple-400">
+              <Users className="w-6 h-6" />
             </div>
-          ) : (
-            <>
-              <div className="flex items-center justify-between px-1 text-[11px] text-slate-400 dark:text-purple-400">
-                <span>Exibindo convites reais atribuídos (máximo 10)</span>
-                <span>{displayedInvitations.length} de {invitationsList.length}</span>
-              </div>
-              {displayedInvitations.map((inv) => {
-              const isAvailable = inv.status === 'available';
-              const isUsed = inv.status === 'used';
+            <h4 className="text-sm font-bold text-slate-900 dark:text-white">
+              Nenhum amigo convidado ainda
+            </h4>
+            <p className="text-xs text-slate-500 dark:text-purple-300/80 max-w-xs mx-auto">
+              Compartilhe seu link pelo WhatsApp ou copie o código acima para convidar seus amigos e receber 2% de comissão em dinheiro!
+            </p>
+            {activeCode && (
+              <button
+                type="button"
+                onClick={() => handleShareWhatsApp(activeCode)}
+                className="mt-2 inline-flex items-center gap-1.5 py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs shadow-md shadow-emerald-600/20 transition active:scale-95"
+              >
+                <MessageCircle className="w-3.5 h-3.5" />
+                <span>Enviar Convite no WhatsApp</span>
+              </button>
+            )}
+          </div>
+        ) : (
+          <div className="space-y-2">
+            {displayedInvitedPeople.map((person) => {
+              const initials = person.name
+                ? person.name.split(' ').slice(0, 2).map((n) => n[0]).join('').toUpperCase()
+                : 'C';
+              const dateStr = person.joinedAt
+                ? new Date(person.joinedAt).toLocaleDateString('pt-BR')
+                : 'Recentemente';
 
               return (
                 <div
-                  key={inv.id}
+                  key={person.id}
                   className="p-3 bg-white dark:bg-[#16122c] border border-purple-100 dark:border-purple-900/60 rounded-2xl shadow-sm flex items-center justify-between gap-3"
                 >
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2">
-                      <span className="font-mono text-sm font-black text-purple-700 dark:text-purple-300">
-                        {inv.code}
-                      </span>
-                      <span
-                        className={`text-[10px] font-bold px-2 py-0.2 rounded-full ${
-                          isAvailable
-                            ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
-                            : isUsed
-                            ? 'bg-purple-100 dark:bg-purple-900/50 text-purple-700 dark:text-purple-300'
-                            : 'bg-slate-100 dark:bg-slate-800 text-slate-500'
-                        }`}
-                      >
-                        {isAvailable ? 'Disponível' : isUsed ? 'Utilizado' : 'Expirado'}
-                      </span>
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <div className="w-9 h-9 rounded-xl bg-purple-100 dark:bg-purple-900/60 text-purple-700 dark:text-purple-300 font-bold text-xs flex items-center justify-center shrink-0">
+                      {initials}
                     </div>
-
-                    <p className="text-[10px] text-slate-400 dark:text-purple-400 mt-0.5">
-                      {isUsed && inv.consumedByName ? (
-                        <span>Utilizado por <strong>{inv.consumedByName}</strong></span>
-                      ) : inv.expiresAt ? (
-                        <span>Expira em {new Date(inv.expiresAt).toLocaleDateString('pt-BR')}</span>
-                      ) : (
-                        <span>Válido sem prazo de expiração</span>
-                      )}
-                    </p>
+                    <div className="min-w-0">
+                      <h4 className="text-xs font-bold text-slate-900 dark:text-white truncate">
+                        {formatPersonName(person.name)}
+                      </h4>
+                      <div className="flex items-center gap-1.5 text-[10px] text-slate-400 dark:text-purple-400">
+                        {person.email && <span className="truncate">{person.email}</span>}
+                        {person.email && <span>•</span>}
+                        <span>Entrou em {dateStr}</span>
+                      </div>
+                    </div>
                   </div>
 
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    {isAvailable && (
-                      <>
-                        <button
-                          type="button"
-                          onClick={() => handleCopy(inv.code, inv.id)}
-                          className={`p-2 rounded-xl text-xs font-bold transition ${
-                            copiedCode === inv.id
-                              ? 'bg-emerald-600 text-white'
-                              : 'bg-purple-50 dark:bg-purple-950/60 text-purple-700 dark:text-purple-300 hover:bg-purple-100'
-                          }`}
-                          title="Copiar Código"
-                        >
-                          {copiedCode === inv.id ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleShareWhatsApp(inv.code)}
-                          className="p-2 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-100 rounded-xl transition"
-                          title="Enviar no WhatsApp"
-                        >
-                          <MessageCircle className="w-3.5 h-3.5" />
-                        </button>
-                      </>
-                    )}
-                    {isUsed && (
-                      <span className="text-[10px] font-bold text-purple-600 dark:text-purple-400 flex items-center gap-1">
-                        <CheckCircle2 className="w-3.5 h-3.5" />
-                        <span>Resgatado</span>
+                  <div className="text-right shrink-0">
+                    <span className="text-[10px] font-bold text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded-full inline-block">
+                      Ativo
+                    </span>
+                    {person.codeUsed && (
+                      <span className="text-[9px] font-mono text-slate-400 dark:text-purple-400 block mt-0.5">
+                        via {person.codeUsed}
                       </span>
                     )}
                   </div>
                 </div>
               );
             })}
-          </>
+          </div>
         )}
       </div>
-      )}
     </div>
   );
 }

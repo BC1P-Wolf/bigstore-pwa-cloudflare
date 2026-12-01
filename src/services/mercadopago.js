@@ -4,42 +4,93 @@
  * Suporta modo de teste e criação de pedidos granulares no Realtime Database (RTDB).
  */
 
-import { ref as dbRef, get, remove, query as rtdbQuery, orderByChild, equalTo, limitToFirst } from "firebase/database";
+import { ref as dbRef, get, query as rtdbQuery, orderByChild, equalTo, limitToFirst } from "firebase/database";
 import { auth, rtdb } from "./firebase";
 import { fetchDashboardApi } from "./apiConfig";
+
+const pixVerifications = new Map();
+
+function generateAttemptUuid() {
+  if (typeof window !== "undefined" && typeof window.crypto?.randomUUID === "function") {
+    return window.crypto.randomUUID();
+  }
+  if (typeof window !== "undefined" && typeof window.crypto?.getRandomValues === "function") {
+    const bytes = new Uint8Array(16);
+    window.crypto.getRandomValues(bytes);
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+    return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+  }
+  return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (c) => {
+    const r = (Math.random() * 16) | 0;
+    return (c === "x" ? r : (r & 0x3) | 0x8).toString(16);
+  });
+}
+
+function createFreshCheckoutId() {
+  return `${Date.now()}_${generateAttemptUuid()}`;
+}
 
 /**
  * Cria cobrança Pix real conectada ao Mercado Pago e persiste pedidos no RTDB via servidor.
  */
-export async function createPixPayment({ amount, cartItems = [], payerEmail, payerName }) {
-  const customerId = auth.currentUser?.uid || "guest";
-  const customerEmail = payerEmail || auth.currentUser?.email || "cliente@vendario.com";
-  const customerName = payerName || auth.currentUser?.displayName || "Cliente Vendário";
-
-  let idToken = "";
-  try {
-    if (auth.currentUser) {
+export async function createPixPayment({ amount, cartItems = [], idToken: explicitToken, payerEmail, payerName, walletAmount = 0, turnstileToken }) {
+  let idToken = explicitToken || "";
+  if (!idToken && auth.currentUser) {
+    try {
       idToken = await auth.currentUser.getIdToken();
+    } catch {
+      try {
+        idToken = await auth.currentUser.getIdToken(true);
+      } catch {}
     }
-  } catch {}
+  }
 
-  const res = await fetchDashboardApi("/api/payments/pix", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      ...(idToken ? { Authorization: `Bearer ${idToken}` } : {}),
-    },
-    body: JSON.stringify({
-      customerId,
-      customerEmail,
-      customerName,
-      cartItems,
-      amount,
-    }),
-  });
+  if (!auth.currentUser || !idToken) {
+    throw new Error("Sessão expirada. Faça login novamente para finalizar o pedido.");
+  }
 
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
+  const customerId = auth.currentUser.uid;
+  const customerEmail = payerEmail || auth.currentUser.email || "";
+  const customerName = payerName || auth.currentUser.displayName || "Cliente";
+  const customerPhone = auth.currentUser.phoneNumber || (typeof window !== "undefined" ? localStorage.getItem(`vendario_pwa_phone_${customerId}`) : "") || "";
+  const whatsappNotificationsEnabled = typeof window !== "undefined"
+    ? localStorage.getItem(`vendario_pwa_whatsapp_notif_${customerId}`) !== "false"
+    : true;
+  let checkoutId = createFreshCheckoutId();
+  let res = null;
+  let data = {};
+
+  for (let tryIndex = 0; tryIndex < 2; tryIndex++) {
+    res = await fetchDashboardApi("/api/payments/pix", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        ...(idToken ? { Authorization: `Bearer ${idToken}` } : {}),
+      },
+      body: JSON.stringify({
+        customerId,
+        customerEmail,
+        customerName,
+        customerPhone,
+        whatsappNotificationsEnabled,
+        cartItems,
+        amount,
+        walletAmount,
+        turnstileToken,
+        checkoutId,
+      }),
+    });
+
+    data = await res.json().catch(() => ({}));
+    if (res.ok) break;
+
+    if (res.status === 409 && data.code === "CHECKOUT_EXPIRED" && tryIndex === 0) {
+      checkoutId = createFreshCheckoutId();
+      continue;
+    }
+
     throw new Error(
       data.error ||
         "Não foi possível gerar a cobrança Pix no Mercado Pago. Verifique se a chave de produção (APP_USR-...) está configurada no painel."
@@ -52,35 +103,119 @@ export async function createPixPayment({ amount, cartItems = [], payerEmail, pay
     localStorage.setItem('vendario_pwa_created_orders', JSON.stringify(next));
   } catch {}
 
+  if (data.fullyPaidWithWallet) {
+    return {
+      id: data.paymentId,
+      status: "approved",
+      fullyPaidWithWallet: true,
+      amount: 0,
+      totalAmount: data.totalAmount,
+      paidWithWallet: data.paidWithWallet,
+      vipDiscount: data.vipDiscount || 0,
+      vipTierName: data.vipTierName || "",
+      vipDiscountPercent: data.vipDiscountPercent || 0,
+      orderIds: data.orderIds || [],
+      cashbackEarned: data.cashbackEarned || 0,
+    };
+  }
+
   return {
     id: data.paymentId,
-    status: "pending",
+    status: data.status || (data.qr_code ? "Aguardando Pagamento" : "Aguardando Operador"),
+    waitingOperator: Boolean(data.waitingOperator),
+    fullyPaidWithWallet: false,
     qr_code: data.qr_code,
     qr_code_base64: data.qr_code_base64,
     expiration: data.expiration,
     amount: data.amount,
+    totalAmount: data.totalAmount,
+    paidWithWallet: data.paidWithWallet || 0,
+    vipDiscount: data.vipDiscount || 0,
+    vipTierName: data.vipTierName || "",
+    vipDiscountPercent: data.vipDiscountPercent || 0,
     orderIds: data.orderIds || [],
-    isTestMode: false,
+    isTestMode: Boolean(data.isTestMode),
+    isSplitPayment: Boolean(data.isSplitPayment),
+    operatorAssigned: data.operatorAssigned || null,
     sellerNickname: data.sellerNickname || "",
   };
 }
 
 /**
  * Solicita ao servidor a verificação ativa do status do pagamento diretamente na API oficial do Mercado Pago.
- * Garante confirmação automática em segundos mesmo que o webhook ainda esteja em trânsito.
+ * Garante confirmação mesmo que o webhook oficial ainda esteja em trânsito.
+ * Nota: Pagamentos simulados (sim_) só são aprovados quando o usuário clica expressamente no botão de simular.
  */
 export async function verifyPixPaymentOnServer(paymentId) {
   if (!paymentId) return { approved: false };
+  // Em pagamentos simulados ou locais, não auto-aprova em polling; aguarda clique manual no botão
+  if (paymentId.startsWith("sim_")) {
+    return { approved: false };
+  }
+
+  const user = auth.currentUser;
+  const key = JSON.stringify([user?.uid || "", paymentId]);
+  const ongoing = pixVerifications.get(key);
+  if (ongoing) return ongoing;
+
+  const verification = requestPixPaymentVerification(paymentId, user);
+  pixVerifications.set(key, verification);
   try {
+    return await verification;
+  } finally {
+    pixVerifications.delete(key);
+  }
+}
+
+async function requestPixPaymentVerification(paymentId, user) {
+  try {
+    let idToken = "";
+    try {
+      if (user) {
+        idToken = await user.getIdToken();
+      }
+    } catch {}
     const res = await fetchDashboardApi(`/api/webhooks/mercadopago?id=${encodeURIComponent(paymentId)}`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        ...(idToken ? { Authorization: `Bearer ${idToken}` } : {}),
+      },
       body: JSON.stringify({ data: { id: paymentId } }),
     });
     if (res.ok) {
       return await res.json();
     }
   } catch {}
+  return { approved: false };
+}
+
+/**
+ * Simula a aprovação imediata do Pix (Ambiente Local ou Sandbox do Mercado Pago com token TEST-).
+ */
+export async function simulatePixPaymentOnServer(paymentId) {
+  if (!paymentId) return { approved: false };
+  try {
+    let idToken = "";
+    try {
+      if (auth.currentUser) {
+        idToken = await auth.currentUser.getIdToken();
+      }
+    } catch {}
+    const res = await fetchDashboardApi("/api/payments/simulate", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        ...(idToken ? { Authorization: `Bearer ${idToken}` } : {}),
+      },
+      body: JSON.stringify({ paymentId }),
+    });
+    if (res.ok) {
+      return await res.json();
+    }
+  } catch (err) {
+    console.warn("Aviso ao simular pagamento Pix:", err);
+  }
   return { approved: false };
 }
 
@@ -105,33 +240,46 @@ export async function checkPixPaymentStatus(paymentId) {
   return { status: "pending", approved: false };
 }
 
+export const INTERNAL_PIX_EXPIRATION_MS = 5 * 60 * 1000;
+
 /**
- * Obtém o timestamp exato de expiração do pagamento no Mercado Pago (em milissegundos).
- * Padrão Mercado Pago Pix: 15 minutos (900.000 ms) caso não haja campo explícito.
+ * Obtém o timestamp exato de expiração interna (5 minutos) para o pedido Pix.
  */
 export function getMercadoPagoExpirationTime(order) {
   if (!order) return 0;
+  const assignedAt = typeof order.operatorAssignedAtMs === "number" && order.operatorAssignedAtMs > 0
+    ? order.operatorAssignedAtMs
+    : 0;
+  const createdAtMs = order.createdAt ? new Date(order.createdAt).getTime() : 0;
+  const startMs = assignedAt > 0 ? assignedAt : (Number.isFinite(createdAtMs) && createdAtMs > 0 ? createdAtMs : 0);
+  const internalLimit = startMs > 0 ? startMs + INTERNAL_PIX_EXPIRATION_MS : 0;
+
+  let explicitExp = 0;
   if (order.expiresAt) {
     const t = new Date(order.expiresAt).getTime();
-    if (!isNaN(t)) return t;
-  }
-  if (order.paymentExpiration) {
+    if (!isNaN(t)) explicitExp = t;
+  } else if (order.paymentExpiration) {
     const t = new Date(order.paymentExpiration).getTime();
-    if (!isNaN(t)) return t;
-  }
-  if (order.date_of_expiration) {
+    if (!isNaN(t)) explicitExp = t;
+  } else if (order.date_of_expiration) {
     const t = new Date(order.date_of_expiration).getTime();
-    if (!isNaN(t)) return t;
+    if (!isNaN(t)) explicitExp = t;
   }
-  if (order.createdAt) {
-    const created = new Date(order.createdAt).getTime();
-    if (!isNaN(created)) return created + 15 * 60 * 1000;
+
+  if (internalLimit > 0 && explicitExp > 0) {
+    return Math.min(explicitExp, internalLimit);
   }
-  return 0;
+  return explicitExp || internalLimit || 0;
+}
+
+export function getPixRemainingSeconds(order, nowMs = Date.now()) {
+  const expMs = getMercadoPagoExpirationTime(order);
+  if (!expMs) return 0;
+  return Math.max(0, Math.ceil((expMs - nowMs) / 1000));
 }
 
 /**
- * Verifica se a cobrança Pix do pedido expirou no Mercado Pago.
+ * Verifica se a cobrança Pix do pedido expirou no Mercado Pago ou internamente (5 minutos).
  * Apenas pedidos que estão com status pendente de pagamento são elegíveis para expiração.
  */
 export function isOrderPaymentExpired(order) {
@@ -160,56 +308,73 @@ export function isOrderPaymentExpired(order) {
 
   if (!isPending) return false;
 
+  const now = Date.now();
+  const assignedAt = typeof order.operatorAssignedAtMs === "number" && order.operatorAssignedAtMs > 0
+    ? order.operatorAssignedAtMs
+    : 0;
+  const createdAtMs = order.createdAt ? new Date(order.createdAt).getTime() : 0;
+  const startMs = assignedAt > 0 ? assignedAt : (Number.isFinite(createdAtMs) && createdAtMs > 0 ? createdAtMs : 0);
+
+  // 1. Regra dos 5 minutos: Pix não pago após 5 minutos é considerado abandonado
+  if (startMs > 0 && now - startMs >= INTERNAL_PIX_EXPIRATION_MS) {
+    return true;
+  }
+
   const expirationMs = getMercadoPagoExpirationTime(order);
   if (!expirationMs) return false;
 
-  return Date.now() >= expirationMs;
+  return now >= expirationMs;
 }
 
 /**
- * Exclui totalmente o pedido e seus registros associados (RTDB, mensagens, chats e caches locais).
+ * Cancela com segurança um pedido Pix não pago via API backend:
+ * 1. Cancela efetivamente a cobrança na API do Mercado Pago (impedindo pagamento órfão após cancelamento).
+ * 2. Protege o cliente caso o pagamento tenha acabado de ser aprovado no Mercado Pago.
+ * 3. Estorna eventual saldo parcial da carteira e restaura a vez do operador na fila.
  */
-export async function deleteOrderTotally(orderId) {
+export async function deleteOrderTotally(orderId, _orderData = null) {
   if (!orderId) return;
 
-  // 1. Remove diretamente do Realtime Database (RTDB) com 0 invocações de Cloud Functions
-  let removedFromRtdb = false;
-  try {
-    await remove(dbRef(rtdb, `orders/${orderId}`));
-    await remove(dbRef(rtdb, `order_chats/${orderId}`)).catch(() => {});
-    removedFromRtdb = true;
-  } catch (err) {
-    if (process.env.NODE_ENV !== "production") {
-      console.warn("[deleteOrderTotally] Falha ao remover nós no RTDB:", err);
-    }
+  const idToken = auth.currentUser ? await auth.currentUser.getIdToken().catch(() => "") : "";
+  const res = await fetchDashboardApi(`/api/orders/${encodeURIComponent(orderId)}`, {
+    method: "DELETE",
+    headers: idToken ? { Authorization: `Bearer ${idToken}` } : {},
+  });
+
+  const data = await res.json().catch(() => ({}));
+
+  if (res.status === 409 || data?.alreadyApproved) {
+    const err = new Error(
+      data?.error || "Identificamos que seu pagamento Pix já foi aprovado! Seu pedido entrou em atendimento."
+    );
+    err.alreadyApproved = true;
+    throw err;
   }
 
-  // 2. Fallback via API backend apenas se a remoção direta no RTDB falhar
-  if (!removedFromRtdb) {
-    try {
-      const idToken = auth.currentUser ? await auth.currentUser.getIdToken().catch(() => "") : "";
-      await fetchDashboardApi(`/api/orders/${orderId}`, {
-        method: "DELETE",
-        headers: idToken ? { Authorization: `Bearer ${idToken}` } : {},
-      }).catch(() => {});
-    } catch {}
+  if (!res.ok) {
+    throw new Error(data?.error || "Não foi possível cancelar o pedido no momento. Tente novamente.");
   }
 
-  // 3. Limpa referências locais no dispositivo
+  const cancelledIds = new Set([
+    orderId,
+    ...(Array.isArray(data?.cancelledOrderIds) ? data.cancelledOrderIds : []),
+  ]);
+
+  // Limpa referências locais no dispositivo
   try {
     const prev = JSON.parse(localStorage.getItem("vendario_pwa_created_orders") || "[]");
-    const next = prev.filter((id) => id !== orderId);
+    const next = prev.filter((id) => !cancelledIds.has(id));
     localStorage.setItem("vendario_pwa_created_orders", JSON.stringify(next));
   } catch {}
 
-  // 4. Limpa caches de pedidos no localStorage para evitar recarregamento fantasma
+  // Limpa caches de pedidos no localStorage para evitar recarregamento fantasma
   try {
     for (let i = 0; i < localStorage.length; i++) {
       const key = localStorage.key(i);
-      if (key && key.startsWith("vendario_pwa_orders_")) {
+      if (key && (key.startsWith("vendario_pwa_cached_orders_") || key.startsWith("vendario_pwa_orders_"))) {
         const cached = JSON.parse(localStorage.getItem(key) || "[]");
         if (Array.isArray(cached)) {
-          const filtered = cached.filter((o) => o.id !== orderId && o.paymentId !== orderId);
+          const filtered = cached.filter((o) => !cancelledIds.has(o.id) && o.paymentId !== orderId);
           localStorage.setItem(key, JSON.stringify(filtered));
         }
       }
@@ -228,10 +393,9 @@ export async function deleteOrdersByPaymentId(paymentId) {
     const snap = await get(q);
     if (snap.exists()) {
       const orders = snap.val();
-      const keysToDelete = Object.entries(orders)
-        .filter(([, o]) => isOrderPaymentExpired(o) || String(o?.paymentStatus || "").toLowerCase() === "pending")
-        .map(([k]) => k);
-      await Promise.all(keysToDelete.map((k) => deleteOrderTotally(k)));
+      const entriesToDelete = Object.entries(orders)
+        .filter(([, o]) => isOrderPaymentExpired(o) || String(o?.paymentStatus || "").toLowerCase() === "pending");
+      await Promise.all(entriesToDelete.map(([k, o]) => deleteOrderTotally(k, o)));
     }
   } catch (err) {
     console.warn("[deleteOrdersByPaymentId] Erro ao buscar pedidos por paymentId:", err);
@@ -257,8 +421,9 @@ export async function purgeExpiredOrders(ordersList = []) {
   }
 
   if (expired.length > 0) {
-    await Promise.all(expired.map((exp) => deleteOrderTotally(exp.id)));
+    await Promise.all(expired.map((exp) => deleteOrderTotally(exp.id, exp)));
   }
 
   return valid;
 }
+

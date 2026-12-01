@@ -4,7 +4,10 @@ import Maintenance from '../pages/Maintenance';
 import { AlertTriangle } from 'lucide-react';
 
 export default function MaintenanceGuard({ children }) {
-  const { platformSettings, loading } = usePlatform();
+  const { platformSettings, loading, recheckPlatformSettings } = usePlatform();
+
+  const isPlatformDisabled = platformSettings?.toggles?.platform === false;
+  const isMaintenanceActive = platformSettings?.toggles?.maintenance === true;
 
   if (loading) {
     return (
@@ -15,12 +18,14 @@ export default function MaintenanceGuard({ children }) {
     );
   }
 
-  // Se plataforma estiver desativada OU manutenção estiver ligada nos toggles do Firestore
-  const isPlatformDisabled = platformSettings?.toggles?.platform === false;
-  const isMaintenanceActive = platformSettings?.toggles?.maintenance === true;
-
   if (isPlatformDisabled || isMaintenanceActive) {
-    return <Maintenance platformSettings={platformSettings} isPlatformDisabled={isPlatformDisabled} />;
+    return (
+      <Maintenance
+        platformSettings={platformSettings}
+        isPlatformDisabled={isPlatformDisabled}
+        onRecheck={recheckPlatformSettings}
+      />
+    );
   }
 
   return (

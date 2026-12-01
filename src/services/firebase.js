@@ -1,13 +1,14 @@
 import { initializeApp, getApps, getApp } from 'firebase/app';
-import { getAuth, setPersistence, browserLocalPersistence } from 'firebase/auth';
+import { getAuth, setPersistence, browserLocalPersistence, connectAuthEmulator } from 'firebase/auth';
 import { 
   initializeFirestore, 
   persistentLocalCache, 
   persistentMultipleTabManager,
-  getFirestore 
+  getFirestore,
+  connectFirestoreEmulator 
 } from 'firebase/firestore';
-import { getDatabase } from 'firebase/database';
-import { getStorage } from 'firebase/storage';
+import { getDatabase, connectDatabaseEmulator } from 'firebase/database';
+import { getStorage, connectStorageEmulator } from 'firebase/storage';
 import { getFunctions } from 'firebase/functions';
 
 const DB_URL =
@@ -93,7 +94,7 @@ if (typeof window !== 'undefined') {
       // Pausa conexão se a aba permanecer inativa por mais de 10 segundos
       rtdbDisconnectTimeout = setTimeout(() => {
         ensureRtdbOffline();
-      }, 10000);
+      }, 120000);
     } else if (document.visibilityState === 'visible') {
       ensureRtdbOnline();
     }
@@ -102,6 +103,30 @@ if (typeof window !== 'undefined') {
 
 // Storage instance
 export const storage = getStorage(app);
+
+// Conexão Automática com o Firebase Local Emulator Suite
+// Ativa estritamente em ambiente de desenvolvimento local (localhost / 127.0.0.1)
+// Em produção (Cloudflare Pages / domínio próprio), nunca é acionado.
+const isLocalhostEmulator =
+  typeof window !== 'undefined' &&
+  (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1') &&
+  process.env.NODE_ENV === 'development' &&
+  process.env.REACT_APP_USE_FIREBASE_EMULATORS !== 'false';
+
+if (isLocalhostEmulator && !window.__VENDARIO_EMULATOR_CONNECTED__) {
+  window.__VENDARIO_EMULATOR_CONNECTED__ = true;
+  try {
+    connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true });
+    connectFirestoreEmulator(firestoreInstance, '127.0.0.1', 8080);
+    connectDatabaseEmulator(rtdb, '127.0.0.1', 9000);
+    connectStorageEmulator(storage, '127.0.0.1', 9199);
+    console.info(
+      '⚡ [Vendário PWA] Conectado com sucesso ao Firebase Local Emulator Suite (Auth: 9099, Firestore: 8080, RTDB: 9000, Storage: 9199).'
+    );
+  } catch (emuErr) {
+    console.warn('Aviso ao conectar aos emuladores do Firebase no PWA:', emuErr);
+  }
+}
 
 // Cloud Functions instance (região us-central1 para operar 100% dentro do Always Free Tier do Google Cloud)
 export const functionsInstance = getFunctions(app, 'us-central1');

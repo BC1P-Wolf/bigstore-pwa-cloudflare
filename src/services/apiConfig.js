@@ -42,6 +42,24 @@ export function getPwaPublicOrigin() {
  */
 export function getDashboardApiCandidates() {
   const candidates = [];
+  const isLocalhost =
+    typeof window !== "undefined" &&
+    (window.location?.hostname === "localhost" || window.location?.hostname === "127.0.0.1");
+
+  if (isLocalhost) {
+    // No ambiente local, prioriza a API do Dashboard local (Next.js na porta 3001 ou 3000)
+    if (process.env.REACT_APP_LOCAL_API_URL) {
+      candidates.push(process.env.REACT_APP_LOCAL_API_URL.replace(/\/$/, ""));
+    }
+    candidates.push("http://localhost:3001");
+    candidates.push("http://localhost:3000");
+    if (process.env.REACT_APP_API_URL) {
+      candidates.push(process.env.REACT_APP_API_URL.replace(/\/$/, ""));
+    }
+    candidates.push(CUSTOM_DEFAULT_DASHBOARD);
+    candidates.push(FIREBASE_DEFAULT_DASHBOARD);
+    return Array.from(new Set(candidates));
+  }
 
   if (process.env.REACT_APP_API_URL) {
     candidates.push(process.env.REACT_APP_API_URL.replace(/\/$/, ""));
@@ -50,11 +68,7 @@ export function getDashboardApiCandidates() {
   if (typeof window !== "undefined" && window.location?.hostname) {
     const host = window.location.hostname.toLowerCase().trim();
 
-    if (host === "localhost" || host === "127.0.0.1") {
-      candidates.push("http://localhost:3001");
-      candidates.push(CUSTOM_DEFAULT_DASHBOARD);
-      candidates.push(FIREBASE_DEFAULT_DASHBOARD);
-    } else if (host.endsWith(".web.app") || host.endsWith(".firebaseapp.com") || host.endsWith(".pages.dev")) {
+    if (host.endsWith(".web.app") || host.endsWith(".firebaseapp.com") || host.endsWith(".pages.dev")) {
       // Prioriza o domínio oficial com failover transparente para .web.app
       candidates.push(CUSTOM_DEFAULT_DASHBOARD);
       candidates.push(FIREBASE_DEFAULT_DASHBOARD);

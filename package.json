@@ -1,6 +1,6 @@
 {
   "name": "vendario-pwa",
-  "version": "0.1.0",
+  "version": "6.3.0",
   "private": true,
   "dependencies": {
     "@testing-library/dom": "^10.4.2",
@@ -20,6 +20,7 @@
   "scripts": {
     "start": "react-scripts start",
     "build": "react-scripts build",
+    "deploy": "npx wrangler pages deploy build --project-name=vendario-pwa --branch=production --commit-dirty=true",
     "test": "react-scripts test",
     "eject": "react-scripts eject"
   },

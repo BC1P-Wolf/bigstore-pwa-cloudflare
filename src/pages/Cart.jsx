@@ -1,9 +1,14 @@
-import React, { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
+import { useNavigate, Link } from 'react-router-dom';
 import { useCart } from '../contexts/CartContext';
 import { useAuth } from '../contexts/AuthContext';
+import { usePlatform } from '../contexts/PlatformContext';
 import { createPixPayment } from '../services/mercadopago';
+import { fetchCatalogVersion, useCatalogProducts } from '../services/catalogCache';
+import { isMontanteProduct } from '../services/orderService';
 import { capitalizeProductName } from '../utils/textUtils';
+import { isNightShiftBrasilia } from '../utils/operatingHours';
+import TurnstileWidget from '../components/TurnstileWidget';
 import { 
   ShoppingBag, 
   Trash2, 
@@ -12,33 +17,208 @@ import {
   ArrowRight, 
   ShieldCheck, 
   Sparkles, 
-  AlertCircle 
+  AlertCircle,
+  AlertTriangle,
+  Wallet,
+  CheckCircle2,
+  Moon,
+  X,
+  Award
 } from 'lucide-react';
 
 export default function Cart() {
-  const { cartItems, updateQuantity, removeFromCart, clearCart, subtotal, total, totalDiscount } = useCart();
-  const { currentUser, userProfile } = useAuth();
+  const { cartItems, updateQuantity, updateMontanteAmount, removeFromCart, clearCart, subtotal, total, totalDiscount } = useCart();
+  const { currentUser, userProfile, userWallet, userVip, refreshWallet } = useAuth();
+  const { platformSettings } = usePlatform();
+  const { data: catalogProducts = [], mutate: mutateCatalog } = useCatalogProducts({
+    revalidateOnFocus: true,
+    dedupingInterval: 10_000,
+  });
   const navigate = useNavigate();
+
+  useEffect(() => {
+    void fetchCatalogVersion(true)
+      .then((ver) => {
+        if (ver > 0) void mutateCatalog();
+      })
+      .catch(() => {});
+  }, [mutateCatalog]);
 
   const [loadingCheckout, setLoadingCheckout] = useState(false);
   const [errorCheckout, setErrorCheckout] = useState('');
+  const [turnstileToken, setTurnstileToken] = useState('');
+  const [turnstileResetKey, setTurnstileResetKey] = useState(0);
+  const [showNightModal, setShowNightModal] = useState(false);
+  const isSubmittingRef = useRef(false);
 
-  const handleCheckout = async () => {
-    if (cartItems.length === 0) return;
+  // Pré-carrega o chunk de /pedidos em segundo plano enquanto o usuário revisa o carrinho (evita falha no 4G)
+  useEffect(() => {
+    void import('./Orders').catch(() => {});
+  }, []);
+
+  const handleTurnstileVerify = useCallback((token) => {
+    setTurnstileToken(token);
+    setErrorCheckout('');
+  }, []);
+
+  const handleTurnstileExpire = useCallback(() => {
+    setTurnstileToken('');
+  }, []);
+
+  // Saldo da carteira (indicações + cashback de compras)
+  const referralBalance = Number(userWallet?.referralBalance ?? userProfile?.referralEarnings ?? 0);
+  const cashbackBalance = Number(userWallet?.cashbackBalance ?? 0);
+  const totalWalletBalance = Number(userWallet?.totalBalance ?? (referralBalance + cashbackBalance));
+
+  // Role e regras de Administrador do Grupo e Toggles de Plataforma
+  const isGroupAdmin = userProfile?.role === 'group_admin';
+  const isWalletEnabled = platformSettings?.toggles?.walletPayment !== false;
+  const groupCommissionPercent = Number(userProfile?.groupCommissionPercent) || 3;
+  const estimatedGroupCommission = Number(((total * groupCommissionPercent) / 100).toFixed(2));
+
+  // Validação e cálculo do benefício VIP (absorvido 100% pela plataforma)
+  const isVipSystemEnabled = platformSettings?.toggles?.vipSystem !== false && platformSettings?.vipConfig?.enabled !== false;
+  const isVipActive = Boolean(isVipSystemEnabled && !isGroupAdmin && userVip?.isActive && userVip?.discountPercent > 0);
+  const vipDiscountPercent = isVipActive ? Number(userVip.discountPercent) : 0;
+  const vipDiscountAmount = isVipActive ? Number(((total * vipDiscountPercent) / 100).toFixed(2)) : 0;
+  const totalAfterVip = Math.max(0, Number((total - vipDiscountAmount).toFixed(2)));
+
+  // Porcentagem máxima permitida para abater com saldo — definida individualmente em cada produto
+  // (Serviço/Montante padrão 5%, Raspadinha padrão 100%, Recargas padrão 0%), espelhando o cálculo exato do servidor
+  const catalogById = new Map((catalogProducts || []).map((p) => [p.id, p]));
+  let allocatedVipForCap = 0;
+  let maxWalletCentsTotal = 0;
+  let weightedCapNumerator = 0;
+  cartItems.forEach((item, idx) => {
+    const liveProd = catalogById.get(item.id);
+    const itemLineTotal = Number(
+      item.totalPrice ??
+        (Number(item.discountPercent || 0) > 0
+          ? Number(item.price || 0) * (1 - Number(item.discountPercent || 0) / 100)
+          : Number(item.price || 0)) * Math.max(1, Number(item.quantity || 1))
+    );
+    const isLast = idx === cartItems.length - 1;
+    const rawVip =
+      vipDiscountAmount > 0
+        ? isLast
+          ? Math.max(0, vipDiscountAmount - allocatedVipForCap)
+          : (itemLineTotal / Math.max(0.01, total)) * vipDiscountAmount
+        : 0;
+    const itemVip = Number(Math.min(itemLineTotal, Math.max(0, rawVip)).toFixed(2));
+    allocatedVipForCap = Number((allocatedVipForCap + itemVip).toFixed(2));
+    const itemAfterVip = Math.max(0, Number((itemLineTotal - itemVip).toFixed(2)));
+    const cat = String(liveProd?.category || item.category || '').trim().toLowerCase();
+    const rawCap = liveProd?.maxWalletPercent ?? item.maxWalletPercent;
+    const capPercent =
+      typeof rawCap === 'number' && !isNaN(rawCap)
+        ? Math.max(0, Math.min(100, Number(rawCap)))
+        : cat.includes('raspadinha')
+        ? 100
+        : cat.includes('recarga')
+        ? 0
+        : 5;
+    const afterVipCents = Math.round(itemAfterVip * 100);
+    maxWalletCentsTotal += Math.min(afterVipCents, Math.round(afterVipCents * (capPercent / 100)));
+    weightedCapNumerator += itemAfterVip * capPercent;
+  });
+  const maxWalletAllowedForOrder = Number((maxWalletCentsTotal / 100).toFixed(2));
+  const maxWalletPercent =
+    totalAfterVip > 0
+      ? Number(Math.min(100, Math.max(0, weightedCapNumerator / totalAfterVip)).toFixed(2))
+      : 0;
+  const maxUsableWallet = Math.min(totalWalletBalance, maxWalletAllowedForOrder);
+
+  // Controle de saldo aplicado na compra (apenas para clientes normais se o uso estiver habilitado)
+  const [useWallet, setUseWallet] = useState(false);
+  const [walletAmount, setWalletAmount] = useState(0);
+
+  // Se o total do carrinho mudar ou o saldo mudar, ajusta o valor padrão se ativo
+  useEffect(() => {
+    if (!isGroupAdmin && isWalletEnabled && useWallet) {
+      if (maxUsableWallet <= 0) {
+        setUseWallet(false);
+        setWalletAmount(0);
+      } else {
+        setWalletAmount(maxUsableWallet);
+      }
+    }
+  }, [totalAfterVip, totalWalletBalance, useWallet, isGroupAdmin, isWalletEnabled, maxUsableWallet]);
+
+  const numWalletAmount = typeof walletAmount === 'number' ? walletAmount : parseFloat(walletAmount) || 0;
+  const appliedWalletDiscount = (!isGroupAdmin && isWalletEnabled && useWallet && maxWalletPercent > 0)
+    ? Math.max(0, Math.min(maxUsableWallet, numWalletAmount))
+    : 0;
+  const finalTotalToPay = Number(Math.max(0, totalAfterVip - appliedWalletDiscount).toFixed(2));
+
+  // Configurações de cashback da plataforma (calculado exclusivamente sobre o valor efetivo pago em dinheiro real)
+  const cashbackPercent = Number(platformSettings?.cashbackPercent ?? 5);
+  const effectiveCashbackBase = isGroupAdmin ? 0 : finalTotalToPay;
+  const estimatedCashback = Number((effectiveCashbackBase * (cashbackPercent / 100)).toFixed(2));
+
+  const proceedWithCheckout = async () => {
+    if (cartItems.length === 0 || isSubmittingRef.current || loadingCheckout) return;
+
+    if (!currentUser) {
+      navigate('/login', { state: { from: '/carrinho' } });
+      return;
+    }
+
+    const isAntibotActive =
+      platformSettings?.toggles?.antibot !== false &&
+      platformSettings?.turnstileEnabled !== false &&
+      platformSettings?.antibotEnabled !== false &&
+      Boolean(platformSettings?.turnstileSiteKey);
+
+    if (isAntibotActive && !turnstileToken) {
+      setErrorCheckout('Por favor, aguarde a verificação de segurança para prosseguir.');
+      return;
+    }
+
+    if (finalTotalToPay > 0 && finalTotalToPay < 1.00) {
+      setErrorCheckout(
+        maxWalletPercent >= 100
+          ? 'O valor restante a pagar via Pix deve ser de no mínimo R$ 1,00 (regra do Mercado Pago). Ajuste o valor de saldo utilizado ou cubra 100% da compra com o saldo.'
+          : 'O valor restante a pagar via Pix deve ser de no mínimo R$ 1,00 (regra do Mercado Pago). Reduza o valor do saldo utilizado para deixar ao menos R$ 1,00 no Pix.'
+      );
+      return;
+    }
+
+    const invalidServiceOrMontante = cartItems.find((it) => {
+      const cat = String(it.category || '').trim().toLowerCase();
+      if (cat === 'raspadinha') return false;
+      return !String(it.house || '').trim() || !String(it.customLink || '').trim();
+    });
+    if (invalidServiceOrMontante) {
+      setErrorCheckout(
+        'Selecione a casa e informe o link em todos os itens antes de finalizar. Se algum item foi adicionado anteriormente, remova e adicione novamente.'
+      );
+      return;
+    }
+
+    isSubmittingRef.current = true;
     setErrorCheckout('');
     setLoadingCheckout(true);
 
     try {
-      // 1. Gera cobrança Pix E cria pedidos granulares via Cloud Function segura
-      // A Cloud Function recebe os cartItems (incluindo customLink) e cria os pedidos no servidor
+      let idToken = '';
+      try {
+        idToken = await currentUser.getIdToken();
+      } catch (tokenErr) {
+        console.warn('Erro ao obter idToken do usuário:', tokenErr);
+      }
+
+      // 1. Gera cobrança Pix com dedução segura do saldo da carteira no servidor
       const pixData = await createPixPayment({
         amount: total,
         cartItems: cartItems,
-        payerEmail: currentUser?.email || 'cliente@vendario.com',
-        payerName: userProfile?.displayName || currentUser?.displayName || 'Cliente Vendário',
+        idToken,
+        payerEmail: currentUser.email || 'cliente@vendario.com',
+        payerName: userProfile?.displayName || currentUser.displayName || 'Cliente Vendário',
+        walletAmount: isGroupAdmin ? 0 : appliedWalletDiscount,
+        turnstileToken,
       });
 
-      // Os pedidos já foram criados pela Cloud Function / API (server-side)
+      // Os pedidos já foram criados pelo servidor
       const createdOrderIds = pixData.orderIds || [];
 
       // Salva IDs rastreados no localStorage para acesso offline e sincronização garantida
@@ -52,23 +232,72 @@ export default function Cart() {
         localStorage.setItem('vendario_pwa_created_orders', JSON.stringify(next));
       } catch {}
 
-      // 2. Limpa o carrinho de compras após os pedidos serem criados no servidor
+      // 2. Limpa o carrinho de compras após os pedidos serem criados
       clearCart();
 
-      // 3. Redireciona para a tela de pagamento com o QR Code e timer
-      navigate(`/checkout/pix/${pixData.id}`, {
+      // Atualiza saldo local da carteira
+      if (typeof refreshWallet === 'function') {
+        void refreshWallet();
+      }
+
+      // 3. Ao comprar raspadinha exclusivamente com saldo da carteira (já confirmado no ato), leva direto para /draws
+      const isOnlyRaspadinhaCart = cartItems.length > 0 && cartItems.every((it) => (it.category || '').toLowerCase().includes('raspadinha'));
+      const hasQrCode = Boolean(pixData.qr_code);
+
+      if (!hasQrCode && isOnlyRaspadinhaCart) {
+        navigate('/draws', {
+          replace: true,
+          state: {
+            newlyPurchased: true,
+            walletScratchcardPurchase: true,
+            orderIds: createdOrderIds,
+          },
+        });
+        return;
+      }
+
+      // Se gerou Pix (ou pedido regular pago com carteira), leva para /pedidos na aba correspondente
+      navigate('/pedidos', {
         state: {
-          pixData,
+          initialTab: hasQrCode ? 'Aguardando Pagamento' : 'Em Progresso',
+          orderSuccess: true,
+          waitingOperator: Boolean(pixData.waitingOperator),
           orderIds: createdOrderIds,
-          totalAmount: total
+          isOnlyRaspadinha: isOnlyRaspadinhaCart,
+          paidWithWallet: appliedWalletDiscount,
+          pixAmount: finalTotalToPay,
+          vipDiscount: pixData.vipDiscount || vipDiscountAmount,
+          cashbackEarned: pixData.cashbackEarned || estimatedCashback,
+          qrCode: pixData.qr_code,
+          qrCodeBase64: pixData.qr_code_base64,
+          expiration: pixData.expiration,
         }
       });
     } catch (err) {
       console.error('Erro ao processar checkout:', err);
-      setErrorCheckout(err.message || 'Falha ao gerar pagamento Pix. Tente novamente.');
+      setTurnstileResetKey((k) => k + 1);
+      setErrorCheckout(err.message || 'Falha ao processar checkout. Tente novamente.');
     } finally {
       setLoadingCheckout(false);
+      isSubmittingRef.current = false;
     }
+  };
+
+  const handleCheckoutClick = () => {
+    if (cartItems.length === 0 || isSubmittingRef.current || loadingCheckout) return;
+
+    // Se for horário de madrugada (00h às 07h no horário de Brasília), exibe o aviso intuitivo antes de gerar o Pix
+    if (isNightShiftBrasilia()) {
+      setShowNightModal(true);
+      return;
+    }
+
+    void proceedWithCheckout();
+  };
+
+  const confirmNightShiftAndProceed = () => {
+    setShowNightModal(false);
+    void proceedWithCheckout();
   };
 
   if (cartItems.length === 0) {
@@ -81,14 +310,14 @@ export default function Cart() {
           Seu carrinho está vazio
         </h2>
         <p className="text-xs text-slate-500 dark:text-purple-300/80 mt-1 max-w-xs mx-auto">
-          Explore nosso catálogo exclusivo de serviços e produtos para turbinar seus resultados.
+          Dê uma olhada nos produtos e serviços disponíveis no catálogo.
         </p>
         <button
           onClick={() => navigate('/')}
           className="mt-6 inline-flex items-center gap-2 py-3 px-6 rounded-xl bg-purple-600 hover:bg-purple-700 text-white font-bold text-xs uppercase tracking-wider shadow-lg shadow-purple-600/30 transition active:scale-95"
         >
           <Sparkles className="w-4 h-4" />
-          <span>Explorar Catálogo</span>
+          <span>Ver Catálogo</span>
         </button>
       </div>
     );
@@ -126,8 +355,15 @@ export default function Cart() {
       {/* Lista de Itens do Carrinho */}
       <div className="space-y-3">
         {cartItems.map((item) => {
+          const isMontante = isMontanteProduct(item);
           const normCategory = (item.category || '').toLowerCase();
-          const isService = normCategory === 'service' || normCategory === 'serviço' || normCategory === 'servico';
+          const isService =
+            !isMontante &&
+            (normCategory === 'service' ||
+              normCategory === 'serviço' ||
+              normCategory === 'servico' ||
+              normCategory === 'contas' ||
+              normCategory === 'conta');
 
           return (
             <div
@@ -150,25 +386,46 @@ export default function Cart() {
 
                 {/* Título e Preço Unitário */}
                 <div className="flex-1 min-w-0">
-                  <div className="flex items-center gap-1.5 mb-0.5">
+                  <div className="flex items-center gap-1.5 mb-0.5 flex-wrap">
                     <span className={`text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded ${
-                      isService ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400' : 'bg-purple-600/15 text-purple-600 dark:text-purple-400'
+                      isMontante
+                        ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
+                        : isService
+                        ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
+                        : 'bg-purple-600/15 text-purple-600 dark:text-purple-400'
                     }`}>
-                      {isService ? 'Serviço' : 'Produto'}
+                      {isMontante ? 'Montante' : isService ? 'Contas' : 'Produto'}
                     </span>
-                    {item.discountPercent > 0 && (
+                    {isMontante && item.montanteRatePercent > 0 && (
+                      <span className="text-[10px] font-bold bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 px-1.5 py-0.5 rounded">
+                        Taxa {item.montanteRatePercent}%
+                      </span>
+                    )}
+                    {isMontante && item.contas > 0 && (
+                      <span className="text-[10px] font-bold bg-purple-500/15 text-purple-700 dark:text-purple-300 px-1.5 py-0.5 rounded">
+                        {item.contas} {item.contas === 1 ? 'conta' : 'contas'}
+                      </span>
+                    )}
+                    {item.house && (
+                      <span className="text-[10px] font-bold bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 px-1.5 py-0.5 rounded">
+                        Casa: {item.house}
+                      </span>
+                    )}
+                    {!isMontante && item.discountPercent > 0 && (
                       <span className="text-[10px] font-bold bg-green-500/15 text-green-600 dark:text-green-400 px-1.5 py-0.5 rounded">
                         -{item.discountPercent}% OFF
                       </span>
                     )}
                   </div>
 
-                  <h3 className="font-bold text-xs text-slate-900 dark:text-white truncate capitalize">
-                    {capitalizeProductName(item.name)}
+                  <h3 className={`font-bold text-xs text-slate-900 dark:text-white truncate ${isMontante ? '' : 'capitalize'}`}>
+                    {isMontante ? `Montante de ${item.montanteAmount} Ap de ${item.montanteAp}x` : capitalizeProductName(item.name)}
                   </h3>
 
                   <p className="text-[11px] text-slate-500 dark:text-purple-400 mt-0.5">
-                    Preço base: R$ {item.price.toFixed(2)}
+                    {isMontante
+                      ? `Faixa: ${item.montanteMin} a ${item.montanteMax}`
+                      : `Preço: R$ ${item.price.toFixed(2)}`}
                   </p>
                 </div>
 
@@ -181,13 +438,13 @@ export default function Cart() {
                 </button>
               </div>
 
-              {/* Link Customizado Associado (Se Serviço) */}
-              {isService && item.customLink && (
+              {/* Link Customizado Associado (Serviço ou Montante) */}
+              {(isService || isMontante) && item.customLink && (
                 <div className="bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/40 rounded-xl p-2.5 flex items-center gap-2">
                   <Link2 className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0" />
                   <div className="min-w-0 flex-1">
                     <span className="text-[10px] text-amber-700 dark:text-amber-300 font-bold block">
-                      Destino / Link:
+                      Link de destino:
                     </span>
                     <span className="text-xs text-slate-800 dark:text-white truncate block font-mono">
                       {item.customLink}
@@ -196,28 +453,52 @@ export default function Cart() {
                 </div>
               )}
 
-              {/* Controles de Quantidade e Total do Item */}
+              {/* Controles de Quantidade / Montante e Total do Item */}
               <div className="flex items-center justify-between pt-1 border-t border-purple-50 dark:border-purple-900/30">
-                <div className="flex items-center gap-2">
-                  <button
-                    onClick={() => updateQuantity(item.cartItemId, item.quantity - 1)}
-                    disabled={item.quantity <= (item.minOrderQuantity || 1)}
-                    aria-label={`Diminuir quantidade de ${item.name}`}
-                    className="w-7 h-7 rounded-lg bg-purple-100 dark:bg-purple-900/50 text-purple-700 dark:text-purple-200 font-bold text-sm flex items-center justify-center disabled:opacity-40 transition active:scale-95"
-                  >
-                    -
-                  </button>
-                  <span className="font-extrabold text-xs w-6 text-center text-slate-900 dark:text-white">
-                    {item.quantity}
-                  </span>
-                  <button
-                    onClick={() => updateQuantity(item.cartItemId, item.quantity + 1)}
-                    aria-label={`Aumentar quantidade de ${item.name}`}
-                    className="w-7 h-7 rounded-lg bg-purple-100 dark:bg-purple-900/50 text-purple-700 dark:text-purple-200 font-bold text-sm flex items-center justify-center transition active:scale-95"
-                  >
-                    +
-                  </button>
-                </div>
+                {isMontante ? (
+                  <div className="flex items-center gap-2">
+                    <button
+                      onClick={() => updateMontanteAmount(item.cartItemId, (item.montanteAmount || item.montanteMin || 10) - 10)}
+                      disabled={(item.montanteAmount || 0) <= (item.montanteMin || 10)}
+                      aria-label={`Diminuir montante de ${item.name}`}
+                      className="px-2 h-7 rounded-lg bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 font-bold text-xs flex items-center justify-center disabled:opacity-40 transition active:scale-95"
+                    >
+                      -10
+                    </button>
+                    <span className="font-extrabold text-xs min-w-[3.5rem] text-center text-slate-900 dark:text-white">
+                      {item.montanteAmount}
+                    </span>
+                    <button
+                      onClick={() => updateMontanteAmount(item.cartItemId, (item.montanteAmount || item.montanteMin || 10) + 10)}
+                      disabled={item.montanteMax ? (item.montanteAmount || 0) >= item.montanteMax : false}
+                      aria-label={`Aumentar montante de ${item.name}`}
+                      className="px-2 h-7 rounded-lg bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 font-bold text-xs flex items-center justify-center disabled:opacity-40 transition active:scale-95"
+                    >
+                      +10
+                    </button>
+                  </div>
+                ) : (
+                  <div className="flex items-center gap-2">
+                    <button
+                      onClick={() => updateQuantity(item.cartItemId, item.quantity - 1)}
+                      disabled={item.quantity <= (item.minOrderQuantity || 1)}
+                      aria-label={`Diminuir quantidade de ${item.name}`}
+                      className="w-7 h-7 rounded-lg bg-purple-100 dark:bg-purple-900/50 text-purple-700 dark:text-purple-200 font-bold text-sm flex items-center justify-center disabled:opacity-40 transition active:scale-95"
+                    >
+                      -
+                    </button>
+                    <span className="font-extrabold text-xs w-6 text-center text-slate-900 dark:text-white">
+                      {item.quantity}
+                    </span>
+                    <button
+                      onClick={() => updateQuantity(item.cartItemId, item.quantity + 1)}
+                      aria-label={`Aumentar quantidade de ${item.name}`}
+                      className="w-7 h-7 rounded-lg bg-purple-100 dark:bg-purple-900/50 text-purple-700 dark:text-purple-200 font-bold text-sm flex items-center justify-center transition active:scale-95"
+                    >
+                      +
+                    </button>
+                  </div>
+                )}
 
                 <div className="text-right">
                   <span className="text-xs font-black text-purple-700 dark:text-purple-300 block">
@@ -229,6 +510,125 @@ export default function Cart() {
           );
         })}
       </div>
+
+      {/* Opção de Usar Saldo da Carteira (Clientes Normais) ou Informação de Comissão (Administrador de Grupo) */}
+      {isGroupAdmin ? (
+        <div className="bg-gradient-to-r from-emerald-50 to-teal-50 dark:from-emerald-950/40 dark:to-teal-950/30 border border-emerald-200 dark:border-emerald-800/60 rounded-2xl p-4 shadow-sm space-y-2">
+          <div className="flex items-center gap-2.5">
+            <div className="w-8 h-8 rounded-lg bg-emerald-600/15 text-emerald-600 dark:text-emerald-300 flex items-center justify-center">
+              <Sparkles className="w-4 h-4 text-emerald-600 dark:text-emerald-300" />
+            </div>
+            <div>
+              <span className="font-bold text-xs text-slate-900 dark:text-white block">
+                Conta de Administrador do Grupo ({groupCommissionPercent}% de Comissão)
+              </span>
+              <span className="text-[11px] text-emerald-700 dark:text-emerald-300">
+                Você acumulará R$ {estimatedGroupCommission.toFixed(2)} em seu saldo exclusivo para saque via Pix após a aprovação do pedido.
+              </span>
+            </div>
+          </div>
+          <p className="text-[10px] text-slate-500 dark:text-emerald-400/80 pl-1">
+            ✦ Administradores de grupo pagam via Pix e recebem a comissão exclusiva em dinheiro (saque Pix).
+          </p>
+        </div>
+      ) : totalWalletBalance > 0 && isWalletEnabled && maxWalletPercent > 0 && maxWalletAllowedForOrder > 0 ? (
+        <div className="bg-gradient-to-r from-purple-50 to-indigo-50 dark:from-purple-950/40 dark:to-indigo-950/30 border border-purple-200 dark:border-purple-800/60 rounded-2xl p-4 shadow-sm space-y-3">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <div className="w-8 h-8 rounded-lg bg-purple-600/15 text-purple-600 dark:text-purple-300 flex items-center justify-center">
+                <Wallet className="w-4 h-4" />
+              </div>
+              <div>
+                <span className="font-bold text-xs text-slate-900 dark:text-white block">
+                  Usar Saldo da Carteira (até {maxWalletPercent}% do pedido)
+                </span>
+                <span className="text-[10px] text-purple-700 dark:text-purple-300">
+                  R$ {totalWalletBalance.toFixed(2)} disponível (Abatimento máx. de {maxWalletPercent}%: R$ {maxUsableWallet.toFixed(2)})
+                </span>
+              </div>
+            </div>
+
+            <label className="relative inline-flex items-center cursor-pointer">
+              <input
+                type="checkbox"
+                checked={useWallet}
+                onChange={(e) => {
+                  const checked = e.target.checked;
+                  setUseWallet(checked);
+                  if (checked) {
+                    setWalletAmount(maxUsableWallet);
+                  } else {
+                    setWalletAmount(0);
+                  }
+                }}
+                className="sr-only peer"
+              />
+              <div className="w-10 h-5 bg-slate-300 peer-focus:outline-none rounded-full peer dark:bg-slate-700 peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-purple-600"></div>
+            </label>
+          </div>
+
+          {useWallet && (
+            <div className="pt-2 border-t border-purple-200/60 dark:border-purple-900/40 space-y-2 animate-in fade-in duration-150">
+              <div className="flex items-center justify-between text-[11px]">
+                <span className="text-slate-600 dark:text-purple-300 font-medium">
+                  Quanto você quer usar nesta compra?
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setWalletAmount(maxUsableWallet)}
+                  className="text-purple-600 dark:text-purple-400 font-bold hover:underline"
+                >
+                  Usar máximo ({maxWalletPercent}%: R$ {maxUsableWallet.toFixed(2)})
+                </button>
+              </div>
+
+              <div className="relative">
+                <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-bold text-slate-400 dark:text-purple-400">
+                  R$
+                </span>
+                <input
+                  type="number"
+                  min="0"
+                  max={maxUsableWallet}
+                  step="0.01"
+                  value={walletAmount}
+                  onChange={(e) => {
+                    const raw = e.target.value;
+                    if (raw === "") {
+                      setWalletAmount("");
+                      return;
+                    }
+                    const val = parseFloat(raw);
+                    if (isNaN(val) || val < 0) {
+                      setWalletAmount("");
+                    } else {
+                      const maxAllowed = maxUsableWallet;
+                      if (val > maxAllowed) {
+                        setWalletAmount(maxAllowed);
+                      } else {
+                        setWalletAmount(raw);
+                      }
+                    }
+                  }}
+                  className="w-full pl-9 pr-3 py-2 text-xs font-bold rounded-xl bg-white dark:bg-[#16122c] border border-purple-200 dark:border-purple-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-purple-500"
+                  placeholder="0.00"
+                />
+              </div>
+
+              {totalWalletBalance > maxWalletAllowedForOrder && (
+                <p className="text-[10px] text-purple-700/80 dark:text-purple-300/80 pl-1">
+                  ✦ Limite da plataforma: você pode abater até {maxWalletPercent}% desta compra (R$ {maxWalletAllowedForOrder.toFixed(2)}). O restante do seu saldo permanece guardado para suas compras seguintes.
+                </p>
+              )}
+            </div>
+          )}
+        </div>
+      ) : totalWalletBalance > 0 && !isWalletEnabled ? (
+        <div className="bg-slate-50 dark:bg-slate-900/40 border border-slate-200 dark:border-slate-800 rounded-2xl p-3.5 flex items-center gap-2.5 text-xs text-slate-500 dark:text-slate-400">
+          <Wallet className="w-4 h-4 shrink-0 text-slate-400" />
+          <span>O uso de saldo da carteira está temporariamente desativado pela administração.</span>
+        </div>
+      ) : null}
 
       {/* Resumo da Compra */}
       <div className="bg-white dark:bg-[#16122c] border border-purple-200 dark:border-purple-900/60 rounded-2xl p-4 shadow-md space-y-2.5">
@@ -251,33 +651,211 @@ export default function Cart() {
           </div>
         )}
 
+        {vipDiscountAmount > 0 && (
+          <div className="flex justify-between text-xs font-bold text-amber-600 dark:text-amber-400">
+            <span className="flex items-center gap-1">
+              <Award className="w-3.5 h-3.5" />
+              Desconto VIP {userVip?.tierName || (userVip?.level === 1 ? "Bronze" : "Prata")} ({vipDiscountPercent}%)
+            </span>
+            <span>- R$ {vipDiscountAmount.toFixed(2)}</span>
+          </div>
+        )}
+
+        {appliedWalletDiscount > 0 && (
+          <div className="flex justify-between text-xs font-bold text-purple-700 dark:text-purple-300">
+            <span className="flex items-center gap-1">
+              <Wallet className="w-3.5 h-3.5" />
+              Desconto com Saldo (Carteira)
+            </span>
+            <span>- R$ {appliedWalletDiscount.toFixed(2)}</span>
+          </div>
+        )}
+
         <div className="pt-2 border-t border-purple-100 dark:border-purple-900/50 flex justify-between items-baseline">
           <span className="text-sm font-bold text-slate-900 dark:text-white">Total a Pagar</span>
           <span className="text-xl font-black text-purple-700 dark:text-purple-300">
-            R$ {total.toFixed(2)}
+            R$ {finalTotalToPay.toFixed(2)}
           </span>
         </div>
 
-        <div className="flex items-center gap-2 pt-1 text-[11px] text-purple-700 dark:text-purple-400">
-          <ShieldCheck className="w-4 h-4 text-emerald-500 shrink-0" />
-          <span>Pagamento instantâneo via Pix</span>
-        </div>
+        {/* Teaser de Cashback Ganho (Clientes normais) ou Comissão Pix (Administrador de Grupo) */}
+        {isGroupAdmin ? (
+          estimatedGroupCommission > 0 && (
+            <div className="bg-emerald-500/10 border border-emerald-500/20 rounded-xl p-2.5 flex items-center justify-between text-xs text-emerald-700 dark:text-emerald-300 font-semibold">
+              <div className="flex items-center gap-1.5">
+                <Sparkles className="w-4 h-4 text-emerald-500 shrink-0" />
+                <span>Comissão de Administrador ({groupCommissionPercent}%):</span>
+              </div>
+              <span className="font-extrabold">+ R$ {estimatedGroupCommission.toFixed(2)} (Saque Pix)</span>
+            </div>
+          )
+        ) : (
+          estimatedCashback > 0 && (
+            <div className="bg-emerald-500/10 border border-emerald-500/20 rounded-xl p-2.5 flex items-center justify-between text-xs text-emerald-700 dark:text-emerald-300 font-semibold">
+              <div className="flex items-center gap-1.5">
+                <Sparkles className="w-4 h-4 text-emerald-500 shrink-0" />
+                <span>Cashback nesta compra ({cashbackPercent}%):</span>
+              </div>
+              <span className="font-extrabold">+ R$ {estimatedCashback.toFixed(2)}</span>
+            </div>
+          )
+        )}
+
+        {finalTotalToPay === 0 ? (
+          <div className="flex items-center gap-2 pt-1 text-[11px] text-emerald-600 dark:text-emerald-400 font-semibold">
+            <CheckCircle2 className="w-4 h-4 shrink-0" />
+            <span>Compra 100% coberta pelo saldo da sua carteira!</span>
+          </div>
+        ) : (
+          <div className="flex items-center gap-2 pt-1 text-[11px] text-purple-700 dark:text-purple-400">
+            <ShieldCheck className="w-4 h-4 text-emerald-500 shrink-0" />
+            <span>Pagamento rápido e seguro via Pix.</span>
+          </div>
+        )}
+
+        <TurnstileWidget
+          onVerify={handleTurnstileVerify}
+          onExpire={handleTurnstileExpire}
+          resetKey={turnstileResetKey}
+        />
+
+        {errorCheckout && (
+          <div className="bg-red-500/10 border border-red-500/30 rounded-xl p-3 text-red-600 dark:text-red-400 text-xs font-medium flex items-center gap-2 animate-in fade-in">
+            <AlertCircle className="w-4 h-4 shrink-0 text-red-500" />
+            <span>{errorCheckout}</span>
+          </div>
+        )}
+
+        {isNightShiftBrasilia() && (
+          <div className="bg-amber-500/10 border border-amber-500/20 rounded-xl p-2.5 flex items-center gap-2 text-xs text-amber-900 dark:text-amber-200 animate-in fade-in">
+            <Moon className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
+            <span className="text-[11px] leading-tight">
+              Aviso de madrugada: caso realize um pedido, pode acontecer dele ser realizado só a partir das <strong>07h</strong>.
+            </span>
+          </div>
+        )}
+
+        {Boolean(platformSettings?.toggles?.paymentDelayAlert) && (
+          <div className="bg-red-500/10 border border-red-500/30 rounded-xl p-2.5 flex items-center gap-2 text-xs text-red-600 dark:text-red-400 animate-in fade-in">
+            <AlertTriangle className="w-4 h-4 text-red-500 shrink-0" />
+            <span className="text-[11px] leading-tight font-medium">
+              Aviso: O serviço pode demorar um pouco por problemas no sistema de pagamento.
+            </span>
+          </div>
+        )}
+
+        {/* Banner de Incentivo VIP ou Confirmação de Benefício */}
+        {!isGroupAdmin && isVipSystemEnabled && (
+          vipDiscountAmount > 0 ? (
+            <div className="bg-amber-500/10 border border-amber-500/25 rounded-xl p-2.5 flex items-center gap-2 text-xs text-amber-800 dark:text-amber-300 font-semibold">
+              <Award className="w-4 h-4 text-amber-500 shrink-0" />
+              <span>Desconto de {vipDiscountPercent}% aplicado pelo seu VIP {userVip?.tierName || "Ativo"}.</span>
+            </div>
+          ) : (
+            <div className="bg-purple-500/10 border border-purple-500/20 rounded-xl p-2.5 flex items-center justify-between text-xs text-purple-800 dark:text-purple-200">
+              <div className="flex items-center gap-1.5">
+                <Award className="w-4 h-4 text-purple-500 shrink-0" />
+                <span>Desbloqueie até 1,0% de desconto acumulando compras no seu ciclo!</span>
+              </div>
+              <Link to="/perfil" className="font-bold underline text-purple-600 dark:text-purple-300 ml-2 whitespace-nowrap">
+                Ver VIP
+              </Link>
+            </div>
+          )
+        )}
 
         <button
-          onClick={handleCheckout}
+          onClick={handleCheckoutClick}
           disabled={loadingCheckout}
           className="w-full py-3.5 px-4 bg-gradient-to-r from-purple-700 via-purple-600 to-indigo-600 hover:from-purple-800 hover:to-indigo-700 disabled:opacity-50 text-white font-bold text-xs uppercase tracking-wider rounded-xl shadow-lg shadow-purple-600/30 flex items-center justify-center gap-2 transition active:scale-95 mt-3"
         >
           {loadingCheckout ? (
             <div className="w-5 h-5 border-2 border-white border-t-transparent rounded-full animate-spin" />
+          ) : finalTotalToPay === 0 ? (
+            <>
+              <CheckCircle2 className="w-4 h-4" />
+              <span>Finalizar Compra com Saldo</span>
+            </>
           ) : (
             <>
-              <span>Pagar via Pix</span>
+              <span>Confirmar Pedido • R$ {finalTotalToPay.toFixed(2)}</span>
               <ArrowRight className="w-4 h-4" />
             </>
           )}
         </button>
       </div>
+
+      {/* Modal Intuitivo de Horário Noturno (00h às 07h no horário de Brasília) */}
+      {showNightModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-sm animate-in fade-in duration-200">
+          <div className="bg-white dark:bg-[#120f24] border border-amber-500/30 dark:border-amber-500/20 w-full max-w-sm rounded-2xl shadow-2xl p-5 text-slate-900 dark:text-purple-100 relative space-y-4 animate-in zoom-in-95 duration-200">
+            <button
+              type="button"
+              onClick={() => setShowNightModal(false)}
+              className="absolute top-3.5 right-3.5 p-1 rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-white transition"
+              aria-label="Fechar"
+            >
+              <X className="w-5 h-5" />
+            </button>
+
+            {/* Ícone e Cabeçalho */}
+            <div className="flex flex-col items-center text-center pt-1 space-y-2">
+              <div className="w-12 h-12 rounded-2xl bg-gradient-to-tr from-amber-500/20 to-purple-600/20 border border-amber-500/30 flex items-center justify-center text-amber-500 shadow-md">
+                <Moon className="w-6 h-6 animate-pulse" />
+              </div>
+              <div className="space-y-0.5">
+                <span className="text-[10px] font-extrabold uppercase tracking-wider text-amber-600 dark:text-amber-400 bg-amber-500/10 px-2 py-0.5 rounded-full">
+                  Atendimento das 07:00 às 00:00
+                </span>
+                <h3 className="text-base font-black text-slate-900 dark:text-white pt-1">
+                  Aviso de Horário
+                </h3>
+              </div>
+            </div>
+
+            {/* Explicação Clara e Intuitiva */}
+            <div className="bg-amber-500/10 dark:bg-amber-500/10 border border-amber-500/20 rounded-xl p-3 text-xs text-amber-900 dark:text-amber-200 space-y-2 leading-relaxed">
+              <p>
+                Nossos operadores trabalham diariamente das <strong>07:00 às 00:00</strong> (horário de Brasília).
+              </p>
+              <p className="text-[11px] opacity-95">
+                Como agora estamos no período da madrugada (00h às 07h), você pode gerar o pagamento normalmente, mas caso realize o pedido, pode acontecer dele ser realizado só a partir das <strong>07h</strong>.
+              </p>
+            </div>
+
+            {Boolean(platformSettings?.toggles?.paymentDelayAlert) && (
+              <div className="bg-red-500/10 border border-red-500/30 rounded-xl p-2.5 flex items-center gap-2 text-xs text-red-600 dark:text-red-400">
+                <AlertTriangle className="w-4 h-4 text-red-500 shrink-0" />
+                <span className="text-[11px] leading-tight font-medium">
+                  Aviso: O serviço pode demorar um pouco por problemas no sistema de pagamento.
+                </span>
+              </div>
+            )}
+
+            <p className="text-center text-xs font-semibold text-slate-600 dark:text-purple-300">
+              Deseja continuar e gerar o QR Code de pagamento agora?
+            </p>
+
+            {/* Botões de Ação */}
+            <div className="grid grid-cols-2 gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setShowNightModal(false)}
+                className="w-full py-2.5 px-3 rounded-xl border border-slate-200 dark:border-purple-800 text-slate-700 dark:text-purple-200 text-xs font-bold hover:bg-slate-50 dark:hover:bg-purple-950/40 transition active:scale-95"
+              >
+                Voltar
+              </button>
+              <button
+                type="button"
+                onClick={confirmNightShiftAndProceed}
+                className="w-full py-2.5 px-3 rounded-xl bg-gradient-to-r from-amber-500 via-purple-600 to-indigo-600 hover:from-amber-600 hover:to-indigo-700 text-white text-xs font-bold flex items-center justify-center gap-1 shadow-md shadow-purple-600/30 transition active:scale-95"
+              >
+                Sim, Continuar
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

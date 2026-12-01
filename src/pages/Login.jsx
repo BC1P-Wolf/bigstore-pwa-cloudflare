@@ -60,7 +60,7 @@ export default function Login() {
             Vendário
           </h1>
           <p className="text-xs text-slate-500 dark:text-purple-300/80 mt-1">
-            Acesso exclusivo para clientes cadastrados
+            Seja bem-vindo! Entre para acessar sua conta
           </p>
         </div>
 
@@ -122,7 +122,7 @@ export default function Login() {
               ) : (
                 <>
                   <LogIn className="w-4 h-4" />
-                  <span>Acessar Plataforma</span>
+                  <span>Entrar</span>
                 </>
               )}
             </button>
@@ -130,12 +130,12 @@ export default function Login() {
 
           <div className="mt-6 pt-5 border-t border-purple-100 dark:border-purple-900/50 text-center">
             <p className="text-xs text-slate-600 dark:text-purple-300">
-              Possui código de convite?{' '}
+              Recebeu um convite de um amigo?{' '}
               <Link
                 to="/register"
                 className="font-bold text-purple-700 dark:text-purple-400 hover:underline"
               >
-                Cadastre-se aqui
+                Criar minha conta
               </Link>
             </p>
           </div>

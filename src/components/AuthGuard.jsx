@@ -24,7 +24,7 @@ export default function AuthGuard({ children }) {
   }
 
   // Validação de RBAC: Somente role 'customer' ou 'owner' (Administrador)
-  if (userProfile && userProfile.role && userProfile.role !== 'customer' && userProfile.role !== 'owner') {
+  if (userProfile && userProfile.role && userProfile.role !== 'customer' && userProfile.role !== 'owner' && userProfile.role !== 'group_admin') {
     return (
       <div className="min-h-screen bg-[#fcfaff] dark:bg-[#0c0a1a] flex items-center justify-center p-4">
         <div className="max-w-md w-full bg-white dark:bg-[#16122c] border border-purple-200 dark:border-purple-900 rounded-2xl p-6 text-center shadow-xl">

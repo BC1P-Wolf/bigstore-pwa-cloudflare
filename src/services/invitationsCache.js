@@ -13,11 +13,20 @@
  *         e armazena a nova versão registrada.
  */
 
-import { collection, query, where, orderBy, limit, getDocs, doc, getDoc } from 'firebase/firestore';
+import { 
+  doc, 
+  getDoc, 
+  getDocFromServer, 
+  collection, 
+  query, 
+  where, 
+  limit, 
+  getDocs 
+} from 'firebase/firestore';
 import { ref as rtdbRef, get as rtdbGet } from 'firebase/database';
 import { db, rtdb } from './firebase';
 
-const CACHE_KEY_PREFIX = 'vendario_pwa_invites_v2_';
+const CACHE_KEY_PREFIX = 'vendario_pwa_invites_v4_';
 
 // Memória RAM para evitar layout shift durante a navegação interna
 const memoryCache = new Map();
@@ -28,13 +37,26 @@ const memoryCache = new Map();
 export function getCachedInvitations(userId) {
   if (!userId) return null;
   if (memoryCache.has(userId)) {
-    return memoryCache.get(userId);
+    const mem = memoryCache.get(userId);
+    if (!mem?.stats?.activeCode && typeof window !== 'undefined') {
+      const fallback = localStorage.getItem(`vendario_pwa_referral_code_${userId}`);
+      if (fallback) {
+        mem.stats = { ...(mem.stats || {}), activeCode: fallback };
+      }
+    }
+    return mem;
   }
   try {
     if (typeof window !== 'undefined') {
       const raw = localStorage.getItem(`${CACHE_KEY_PREFIX}${userId}`);
       if (raw) {
         const parsed = JSON.parse(raw);
+        if (!parsed.stats?.activeCode) {
+          const fallback = localStorage.getItem(`vendario_pwa_referral_code_${userId}`);
+          if (fallback) {
+            parsed.stats = { ...(parsed.stats || {}), activeCode: fallback };
+          }
+        }
         memoryCache.set(userId, parsed);
         return parsed;
       }
@@ -50,6 +72,11 @@ export function getCachedInvitations(userId) {
  */
 export function setCachedInvitations(userId, data) {
   if (!userId || !data) return;
+  if (data.stats?.activeCode && typeof window !== 'undefined') {
+    try {
+      localStorage.setItem(`vendario_pwa_referral_code_${userId}`, data.stats.activeCode);
+    } catch {}
+  }
   memoryCache.set(userId, data);
   try {
     if (typeof window !== 'undefined') {
@@ -73,7 +100,7 @@ export async function fetchInvitationsVersion(userId, userProfile, forceRefresh 
 
   const now = Date.now();
   const lastCheck = versionCheckCache.get(userId);
-  if (!forceRefresh && lastCheck && now - lastCheck.at < VERSION_CHECK_COOLDOWN_MS && lastCheck.version > 0) {
+  if (!forceRefresh && lastCheck && now - lastCheck.at < VERSION_CHECK_COOLDOWN_MS && lastCheck.version >= 0) {
     return lastCheck.version;
   }
 
@@ -86,6 +113,8 @@ export async function fetchInvitationsVersion(userId, userProfile, forceRefresh 
         versionCheckCache.set(userId, { version: parsed, at: now });
         return parsed;
       }
+      versionCheckCache.set(userId, { version: 0, at: now });
+      return 0;
     }
   } catch (err) {
     if (process.env.NODE_ENV !== 'production') {
@@ -114,125 +143,131 @@ export function maskEmail(email) {
 }
 
 /**
- * Busca a lista de convites reais e pessoas convidadas no Firestore (exclusivamente em invitationCodes)
+ * Busca a lista de pessoas convidadas e status do link de indicação
+ * Otimizado com 0 leituras extras no Firestore: busca dados de convidados no RTDB!
  */
 export async function fetchInvitationsFromFirestore(userId, userProfile) {
   if (!userId) {
     return { invitations: [], invitedPeople: [], stats: {} };
   }
 
-  const rawInvitations = [];
-  const rawInvitedPeople = [];
   let userReferralEarnings = Number(userProfile?.referralEarnings || 0);
   let userReferralCount = Number(userProfile?.referralCount || 0);
+  let userPermanentCode = null;
 
+  // 1. Busca pontualmente em users/{userId} no Firestore (Fonte da Verdade Absoluta)
   try {
-    // 1. Busca convites reais atribuídos ao usuário na coleção única invitationCodes
-    // Utiliza o índice composto (assignedTo ASC, createdAt DESC) limitado aos 50 mais recentes
-    const invCodesRef = collection(db, 'invitationCodes');
-    const qAssignedIndexed = query(
-      invCodesRef,
-      where('assignedTo', '==', userId),
-      orderBy('createdAt', 'desc'),
-      limit(50)
-    );
-    const [snapAssigned, userDocSnap] = await Promise.all([
-      getDocs(qAssignedIndexed).catch(() =>
-        getDocs(query(invCodesRef, where('assignedTo', '==', userId), limit(50)))
-      ),
-      getDoc(doc(db, 'users', userId)).catch(() => null),
-    ]);
+    let userDocSnap = await getDoc(doc(db, 'users', userId)).catch(() => null);
+    if (!userDocSnap?.exists()) {
+      try {
+        userDocSnap = await getDocFromServer(doc(db, 'users', userId));
+      } catch {}
+    }
 
     if (userDocSnap && userDocSnap.exists()) {
       const uData = userDocSnap.data();
-      if (typeof uData.referralEarnings === 'number') {
-        userReferralEarnings = uData.referralEarnings;
-      }
-      if (typeof uData.referralCount === 'number') {
-        userReferralCount = uData.referralCount;
-      }
+      if (uData.referralCode) userPermanentCode = String(uData.referralCode).trim().toUpperCase();
+      if (typeof uData.referralEarnings === 'number') userReferralEarnings = uData.referralEarnings;
+      if (typeof uData.referralCount === 'number') userReferralCount = uData.referralCount;
     }
-
-    snapAssigned.forEach((docSnap) => {
-      const data = docSnap.data();
-      const isUsed = data.active !== true || Boolean(data.consumedBy);
-      const isExpired = Boolean(
-        data.expiresAt &&
-        (typeof data.expiresAt.toMillis === 'function'
-          ? data.expiresAt.toMillis() <= Date.now()
-          : new Date(data.expiresAt).getTime() <= Date.now())
-      );
-
-      const status = isUsed ? 'used' : isExpired ? 'expired' : 'available';
-      const codeStr = typeof data.code === 'string' ? data.code : docSnap.id;
-
-      const createdAtStr = data.createdAt?.toDate
-        ? data.createdAt.toDate().toISOString()
-        : data.createdAt ? new Date(data.createdAt).toISOString() : new Date().toISOString();
-
-      const expiresAtStr = data.expiresAt?.toDate
-        ? data.expiresAt.toDate().toISOString()
-        : data.expiresAt ? new Date(data.expiresAt).toISOString() : null;
-
-      const consumedAtStr = data.consumedAt?.toDate
-        ? data.consumedAt.toDate().toISOString()
-        : data.consumedAt ? new Date(data.consumedAt).toISOString() : null;
-
-      rawInvitations.push({
-        id: docSnap.id,
-        code: codeStr,
-        status,
-        createdAt: createdAtStr,
-        expiresAt: expiresAtStr,
-        consumedByName: data.consumedByName || null,
-        consumedByEmail: data.consumedByEmail || null,
-        consumedAt: consumedAtStr,
-      });
-
-      // Se foi consumido, adiciona à lista de pessoas convidadas
-      if (isUsed && (data.consumedByName || data.consumedBy)) {
-        rawInvitedPeople.push({
-          id: data.consumedBy || docSnap.id,
-          name: data.consumedByName || 'Convidado',
-          email: maskEmail(data.consumedByEmail),
-          codeUsed: codeStr,
-          joinedAt: consumedAtStr || createdAtStr,
-          status: 'Ativo',
-        });
-      }
-    });
   } catch (err) {
     if (process.env.NODE_ENV !== 'production') {
-      console.warn('[invitationsCache] Erro ao consultar Firestore:', err);
+      console.warn('[invitationsCache] Erro ao ler documento users:', err);
     }
   }
 
-  // 2. Ordena os convites reais do database: disponíveis primeiro, depois utilizados, depois expirados
-  const sortedInvitations = rawInvitations.sort((a, b) => {
-    if (a.status === 'available' && b.status !== 'available') return -1;
-    if (a.status !== 'available' && b.status === 'available') return 1;
-    return (b.createdAt || '').localeCompare(a.createdAt || '');
-  });
+  // 2. Se o Firestore não retornou código em users, busca na coleção invitationCodes atribuído ao usuário
+  if (!userPermanentCode) {
+    try {
+      const invCodesRef = collection(db, 'invitationCodes');
+      const qAssigned = query(
+        invCodesRef,
+        where('assignedTo', '==', userId),
+        where('active', '==', true),
+        limit(5)
+      );
+      const snapAssigned = await getDocs(qAssigned);
+      if (!snapAssigned.empty) {
+        const cData = snapAssigned.docs[0].data();
+        if (cData.code) {
+          userPermanentCode = String(cData.code).trim().toUpperCase();
+        }
+      }
+    } catch (err) {
+      if (process.env.NODE_ENV !== 'production') {
+        console.warn('[invitationsCache] Erro ao ler fallback em invitationCodes:', err);
+      }
+    }
+  }
 
-  // Ordena pessoas convidadas pelas mais recentes e limita a no máximo 10 pessoas
-  const sortedInvitedPeople = rawInvitedPeople
+  // 3. Fallback de contingência caso esteja offline sem acesso ao banco
+  if (!userPermanentCode) {
+    userPermanentCode = userProfile?.referralCode || (typeof window !== 'undefined' ? localStorage.getItem(`vendario_pwa_referral_code_${userId}`) : null) || null;
+  }
+
+  // 4. Busca a lista de convidados consolidados no RTDB (custa 0 no Firestore e reflete novos amigos)
+  const invitedMap = new Map();
+  if (rtdb) {
+    try {
+      const snap = await rtdbGet(rtdbRef(rtdb, `users/${userId}/invitedPeople`));
+      if (snap.exists()) {
+        const val = snap.val() || {};
+        Object.entries(val).forEach(([id, p]) => {
+          invitedMap.set(id, {
+            id,
+            name: p.name || 'Cliente',
+            email: maskEmail(p.email),
+            codeUsed: p.codeUsed || userPermanentCode || '',
+            joinedAt: p.joinedAt || new Date().toISOString(),
+            status: p.status || 'Ativo',
+          });
+        });
+      }
+    } catch (err) {
+      if (process.env.NODE_ENV !== 'production') {
+        console.warn('[invitationsCache] Erro ao ler RTDB invitedPeople:', err);
+      }
+    }
+  }
+
+  // Salva no armazenamento local síncrono para render instantâneo subsequente
+  if (userPermanentCode && typeof window !== 'undefined') {
+    try {
+      localStorage.setItem(`vendario_pwa_referral_code_${userId}`, userPermanentCode);
+      const cachedProfileRaw = localStorage.getItem(`vendario_pwa_profile_${userId}`);
+      if (cachedProfileRaw) {
+        const cachedProfile = JSON.parse(cachedProfileRaw);
+        if (cachedProfile.referralCode !== userPermanentCode) {
+          cachedProfile.referralCode = userPermanentCode;
+          localStorage.setItem(`vendario_pwa_profile_${userId}`, JSON.stringify(cachedProfile));
+        }
+      }
+    } catch {}
+  }
+
+  const consolidatedInvitedPeople = Array.from(invitedMap.values())
     .sort((a, b) => (b.joinedAt || '').localeCompare(a.joinedAt || ''))
     .slice(0, 10);
 
-  const availableCodes = sortedInvitations.filter((i) => i.status === 'available');
-  const availableCount = availableCodes.length;
-  const usedCount = sortedInvitations.filter((i) => i.status === 'used').length;
-  const activeCode = availableCodes.length > 0 ? availableCodes[0].code : null;
+  const rawInvitations = userPermanentCode ? [{
+    id: `perm_${userPermanentCode}`,
+    code: userPermanentCode,
+    status: 'available',
+    isUnlimited: true,
+    createdAt: new Date().toISOString(),
+    expiresAt: null,
+  }] : [];
 
   return {
-    invitations: sortedInvitations,
-    invitedPeople: sortedInvitedPeople,
+    invitations: rawInvitations,
+    invitedPeople: consolidatedInvitedPeople,
     stats: {
-      totalInvites: sortedInvitations.length,
-      availableCount,
-      usedCount: Math.max(usedCount, userReferralCount),
+      totalInvites: 1,
+      availableCount: 999999,
+      usedCount: Math.max(consolidatedInvitedPeople.length, userReferralCount),
       referralEarnings: userReferralEarnings,
-      activeCode, // Convite real disponível gerado no dashboard
+      activeCode: userPermanentCode,
+      isUnlimited: true,
     },
   };
 }
@@ -244,7 +279,7 @@ export async function fetchInvitationsFromFirestore(userId, userProfile) {
  * 1. Retorna cache local imediatamente se existir.
  * 2. Em segundo plano, verifica a versão remota.
  * 3. Se a versão remota for idêntica à versão local -> NÃO FAZ NENHUMA LEITURA NO FIRESTORE!
- * 4. Se a versão mudou -> busca dados reais no Firestore e atualiza o cache local.
+ * 4. Se a versão mudou ou se o cache não possui código ativo -> busca dados reais no Firestore e atualiza o cache local.
  */
 export async function loadUserInvitations(userId, userProfile, onUpdate = null, forceRefresh = false) {
   if (!userId) return null;
@@ -257,12 +292,26 @@ export async function loadUserInvitations(userId, userProfile, onUpdate = null, 
   try {
     const remoteVersion = await fetchInvitationsVersion(userId, userProfile, forceRefresh);
 
-    // Se temos cache local e a versão é a mesma, reutiliza com ZERO leituras no Firestore
-    if (!forceRefresh && cached && cached.version && cached.version === remoteVersion && remoteVersion > 0) {
+    const hasValidCodeInCache = Boolean(
+      cached?.stats?.activeCode ||
+      cached?.invitations?.some((i) => i.status === 'available' && i.code)
+    );
+
+    // Se temos cache local com código válido e a versão é a mesma (ou ainda não houve convites), reutiliza por até 6h com ZERO leituras no Firestore
+    const isFreshWithoutRemoteVersion =
+      remoteVersion === 0 &&
+      Boolean(cached?.cachedAt && Date.now() - cached.cachedAt < 6 * 60 * 60 * 1000);
+
+    if (
+      !forceRefresh &&
+      cached &&
+      hasValidCodeInCache &&
+      ((cached.version && cached.version === remoteVersion && remoteVersion > 0) || isFreshWithoutRemoteVersion)
+    ) {
       return cached;
     }
 
-    // Se não há cache ou a versão mudou, busca dados atualizados
+    // Se não há cache, se a versão mudou ou se o cache estava incompleto (sem código), busca dados atualizados
     const freshData = await fetchInvitationsFromFirestore(userId, userProfile);
     const newVersion = remoteVersion || Date.now();
 

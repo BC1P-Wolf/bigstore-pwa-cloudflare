@@ -22,7 +22,8 @@ export async function seedInitialDataIfEmpty() {
             newClients: true,
             receipt: true,
             transfer: true,
-            warning: false
+            warning: false,
+            paymentDelayAlert: false
           },
           company: {
             platformName: "Vendário",
@@ -82,78 +83,7 @@ export async function seedInitialDataIfEmpty() {
       console.log('Seed: Convites iniciais (VIP2026, VENDARIO, AMIGO2) criados.');
     }
 
-    // 3. Verificar produtos na coleção products
-    const productsSnap = await getDocs(collection(db, 'products'));
-    if (productsSnap.empty) {
-      const initialProducts = [
-        {
-          id: 'serv-insta-01',
-          name: 'Engajamento & Seguidores Reais Instagram',
-          description: 'Serviço de engajamento premium brasileiro de alta retenção para perfis ativos.',
-          category: 'service',
-          imagePath: 'products/serv-insta.jpg',
-          imageUrl: 'https://images.unsplash.com/photo-1611162617213-7d7a39e9b1d7?w=500&auto=format&fit=crop&q=60',
-          minOrderQuantity: 1,
-          price: 39.90,
-          quantityPromotions: [
-            { quantity: 2, discountPercent: 10 },
-            { quantity: 5, discountPercent: 20 },
-            { quantity: 10, discountPercent: 30 }
-          ]
-        },
-        {
-          id: 'serv-tg-02',
-          name: 'Impulsionamento de Canal Telegram / YouTube',
-          description: 'Aumento de audiência e membros verificados com entrega monitorada.',
-          category: 'service',
-          imagePath: 'products/serv-telegram.jpg',
-          imageUrl: 'https://images.unsplash.com/photo-1614680376593-902f749f7ffc?w=500&auto=format&fit=crop&q=60',
-          minOrderQuantity: 1,
-          price: 49.90,
-          quantityPromotions: [
-            { quantity: 3, discountPercent: 15 },
-            { quantity: 6, discountPercent: 25 }
-          ]
-        },
-        {
-          id: 'prod-gift-03',
-          name: 'Gift Card Digital VIP Vendário R$ 100',
-          description: 'Saldo recarregável para uso em serviços e produtos parceiros com cashback.',
-          category: 'product',
-          imagePath: 'products/gift-card.jpg',
-          imageUrl: 'https://images.unsplash.com/photo-1556742049-0a67c5574f73?w=500&auto=format&fit=crop&q=60',
-          minOrderQuantity: 1,
-          price: 100.00,
-          quantityPromotions: [
-            { quantity: 5, discountPercent: 5 },
-            { quantity: 10, discountPercent: 12 }
-          ]
-        },
-        {
-          id: 'serv-seo-04',
-          name: 'Otimização SEO & Tráfego Segmentado',
-          description: 'Campanha de tráfego orgânico voltado para páginas de captura e e-commerce.',
-          category: 'service',
-          imagePath: 'products/serv-seo.jpg',
-          imageUrl: 'https://images.unsplash.com/photo-1460925895917-afdab827c52f?w=500&auto=format&fit=crop&q=60',
-          minOrderQuantity: 1,
-          price: 89.00,
-          quantityPromotions: [
-            { quantity: 2, discountPercent: 10 },
-            { quantity: 4, discountPercent: 25 }
-          ]
-        }
-      ];
-
-      for (const prod of initialProducts) {
-        await setDoc(doc(db, 'products', prod.id), {
-          ...prod,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp()
-        });
-      }
-      console.log('Seed: Produtos e serviços iniciais criados no Firestore.');
-    }
+    // 3. Catálogo de produtos é gerenciado via Painel Administrativo.
   } catch (err) {
     console.warn('Seed ignorado ou sem permissão direta:', err);
   }
