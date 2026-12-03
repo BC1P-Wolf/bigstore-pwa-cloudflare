@@ -11,7 +11,8 @@
 
 const EMAIL_REGEX = /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/gi;
 const OBFUSCATED_EMAIL_REGEX = /\b[A-Za-z0-9._%+-]+\s*(?:@|\(at\)|\[at\]|\(arroba\)|\[arroba\]|\barroba\b)\s*[A-Za-z0-9.-]+(?:\s*(?:\.|\(dot\)|\[dot\]|\(ponto\)|\[ponto\]|\bponto\b)\s*[A-Za-z0-9-]{2,})+\b/gi;
-const CONTACT_LINKS_REGEX = /\b(?:https?:\/\/)?(?:wa\.me|api\.whatsapp\.com|chat\.whatsapp\.com|t\.me|telegram\.me)\/[a-zA-Z0-9_+/?=&%-]+/gi;
+const CONTACT_LINKS_REGEX = /\b(?:https?:\/\/)?(?:wa\.me|api\.whatsapp\.com|chat\.whatsapp\.com|t\.me|telegram\.me|telegram\.org)\/[a-zA-Z0-9_+/?=&%-]+/gi;
+const NON_CONTACT_URL_REGEX = /\bhttps?:\/\/[^\s<>"'`]+/gi;
 const FORMATTED_PHONE_WITH_DDD = /(?<!\w)(?:\+?55\s*)?(?:\(\s*0?\d{2}\s*\)|\b0?\d{2})\s*[-.\s]?\s*(?:9\s*[-.\s]?\s*)?\d{4}\s*[-.\s]?\s*\d{4}\b/g;
 const FORMATTED_PHONE_NO_DDD = /\b(?:9\s*[-.\s]?\s*)?\d{4}[-.\s]\d{4}\b/g;
 const RAW_PHONE_REGEX = /(?<![\d,./])(?:\+?55)?0?(?:\d{2})(?:9\d{8}|\d{8})(?![\d,./])/g;
@@ -121,6 +122,17 @@ export function censorContactInfo(text, options = {}) {
     return '[contato censurado]';
   });
 
+  // 1.5 Preserva links HTTP/HTTPS comuns (não WhatsApp/Telegram) para não censurar IDs numéricos em URLs
+  const preservedUrls = [];
+  result = result.replace(NON_CONTACT_URL_REGEX, (match) => {
+    if (/(?:wa\.me|whatsapp\.com|t\.me|telegram\.me|telegram\.org)/i.test(match)) {
+      return match;
+    }
+    const token = `__VDR_URL_${preservedUrls.length}__`;
+    preservedUrls.push(match);
+    return token;
+  });
+
   // 2. E-mails
   result = result.replace(EMAIL_REGEX, (match) => {
     if (isWhitelistedContact(match, allowedNumbers)) {
@@ -178,6 +190,10 @@ export function censorContactInfo(text, options = {}) {
   if (spacedRes.hasContact) {
     hasContact = true;
     result = spacedRes.text;
+  }
+
+  for (let i = 0; i < preservedUrls.length; i++) {
+    result = result.replace(`__VDR_URL_${i}__`, preservedUrls[i]);
   }
 
   return { censoredText: result, hasContact };
