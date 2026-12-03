@@ -5,7 +5,7 @@ import App from './App.jsx';
 import * as serviceWorkerRegistration from './serviceWorkerRegistration';
 import reportWebVitals from './reportWebVitals';
 
-export const CURRENT_APP_VERSION = '6.3.0';
+export const CURRENT_APP_VERSION = '6.3.1';
 
 // Registra a versão atual no armazenamento local para rastreabilidade
 if (typeof window !== 'undefined') {

@@ -241,7 +241,22 @@ function RulesAndProgress({ campaign, progress }) {
       const curRefs = Number(progress.referralsCount || 0);
       goalPercent = progress.goalAchieved ? 100 : curRefs > 0 ? Math.min(99, Math.max(1, Math.round((curRefs / targetRefs) * 100))) : 0;
       goalBarLabel = `${curRefs} / ${targetRefs} ${targetRefs === 1 ? 'indicação válida' : 'indicações válidas'}`;
-    } else if (!campaign.perProductGoalEnabled) {
+    } else if (campaign.perProductGoalEnabled && scope.length > 0) {
+      const totalTarget = scope.reduce((sum, rule) => sum + parseMaskedBrl(rule.target), 0);
+      const totalCappedSpent = scope.reduce((sum, rule) => {
+        const t = parseMaskedBrl(rule.target);
+        const s = Number(rule.spent || 0);
+        return sum + (t > 0 ? Math.min(s, t) : s);
+      }, 0);
+      if (totalTarget > 0) {
+        goalPercent = progress.goalAchieved
+          ? 100
+          : totalCappedSpent > 0
+          ? Math.min(99, Math.max(1, Math.round((totalCappedSpent / totalTarget) * 100)))
+          : 0;
+        goalBarLabel = `${currency(totalCappedSpent)} / ${currency(totalTarget)}`;
+      }
+    } else {
       const targetSpend = parseMaskedBrl(campaign.targetSpendMasked);
       const curSpend = Number(progress.totalSpent || 0);
       if (targetSpend > 0) {
@@ -257,55 +272,116 @@ function RulesAndProgress({ campaign, progress }) {
         <h2 className="flex items-center gap-2 font-extrabold">
           <Target className="h-4 w-4 text-purple-600 dark:text-purple-300" aria-hidden="true" /> Seu progresso
         </h2>
-        <div className="mt-3 rounded-xl bg-purple-50 px-3.5 py-3 dark:bg-purple-950/50">
-          <p className="text-xl font-black text-purple-800 dark:text-purple-200">
-            {referral ? (progress.referralsCount || 0) : currency(progress.totalSpent)}
-          </p>
-          <p className="text-xs font-semibold text-purple-700 dark:text-purple-300">
-            {referral ? 'Indicações válidas' : 'Compras válidas'}
-          </p>
+        <div className="mt-3 rounded-2xl border border-purple-200/70 bg-gradient-to-br from-purple-50 to-indigo-50/70 px-4 py-3.5 dark:border-purple-800/50 dark:from-purple-950/60 dark:to-indigo-950/40">
+          <div className="flex items-baseline justify-between gap-2">
+            <div>
+              <p className="text-2xl font-black tracking-tight text-purple-900 dark:text-purple-100">
+                {referral ? (progress.referralsCount || 0) : currency(progress.totalSpent)}
+              </p>
+              <p className="text-xs font-semibold text-purple-700/90 dark:text-purple-300">
+                {referral ? 'Indicações válidas' : 'Compras válidas'}
+              </p>
+            </div>
+            {goalPercent !== null && (
+              <span
+                className={`rounded-full px-2.5 py-0.5 text-xs font-extrabold tabular-nums ${
+                  progress.goalAchieved || goalPercent >= 100
+                    ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                    : 'bg-purple-600/15 text-purple-800 dark:bg-purple-400/15 dark:text-purple-200'
+                }`}
+              >
+                {goalPercent}%
+              </span>
+            )}
+          </div>
           {goalPercent !== null && (
-            <div className="mt-2.5">
-              <div className="mb-1 flex items-center justify-between text-xs font-semibold text-purple-800 dark:text-purple-200">
-                <span>{goalBarLabel}</span>
-                <span className="tabular-nums">{goalPercent}%</span>
+            <div className="mt-3">
+              <div className="mb-1.5 flex items-center justify-between text-xs font-semibold text-purple-900/90 dark:text-purple-200">
+                <span className="tabular-nums">{goalBarLabel}</span>
               </div>
               <div
-                className="h-2.5 w-full overflow-hidden rounded-full bg-purple-200/80 dark:bg-purple-900/60"
+                className="h-3 w-full overflow-hidden rounded-full bg-purple-200/90 dark:bg-purple-900/70"
                 role="progressbar"
                 aria-valuenow={goalPercent}
                 aria-valuemin={0}
                 aria-valuemax={100}
               >
                 <div
-                  className={`h-full rounded-full transition-all duration-300 ${
-                    progress.goalAchieved ? 'bg-emerald-500' : 'bg-purple-600 dark:bg-purple-400'
+                  className={`h-full rounded-full transition-all duration-500 ${
+                    progress.goalAchieved || goalPercent >= 100
+                      ? 'bg-gradient-to-r from-emerald-500 to-teal-400'
+                      : 'bg-gradient-to-r from-purple-600 to-indigo-500 dark:from-purple-400 dark:to-indigo-400'
                   }`}
                   style={{ width: `${goalPercent}%` }}
                 />
               </div>
             </div>
           )}
-          {referral && progress.pendingReferralsCount > 0 && <p className="mt-2 text-sm">{progress.pendingReferralsCount} aguardando validação.</p>}
-          {draw && <p className="mt-2 text-sm font-semibold">{eligible ? 'Você garantiu uma participação.' : 'Você ainda não tem uma participação.'}</p>}
-          {!draw && progress.goalAchieved && <p className="mt-2 text-sm font-semibold">Meta atingida.</p>}
+          {referral && progress.pendingReferralsCount > 0 && <p className="mt-2 text-xs font-medium text-purple-800 dark:text-purple-200">{progress.pendingReferralsCount} aguardando validação.</p>}
+          {draw && <p className="mt-2 text-xs font-semibold text-purple-800 dark:text-purple-200">{eligible ? 'Você garantiu uma participação.' : 'Você ainda não tem uma participação.'}</p>}
+          {!draw && progress.goalAchieved && <p className="mt-2 text-xs font-bold text-emerald-700 dark:text-emerald-300">Meta atingida.</p>}
         </div>
         {campaign.perProductGoalEnabled && scope.length > 0 && (
-          <div className="mt-3 overflow-hidden rounded-xl border border-purple-100 dark:border-purple-900/50">
-            <table className="w-full text-left text-xs" aria-label="Progresso por produto ou categoria">
-              <thead className="bg-purple-50 text-purple-900 dark:bg-purple-950/50 dark:text-purple-200">
-                <tr>
-                  <th scope="col" className="px-3 py-2">{campaign.eligibleScope === 'product' ? 'Produto' : 'Categoria'}</th>
-                  <th scope="col" className="px-3 py-2 text-right">Progresso / Meta</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-purple-100 dark:divide-purple-900/40">
-                {scope.map((rule) => <tr key={rule.key}>
-                  <th scope="row" className="break-words px-3 py-2.5 font-semibold">{rule.name}</th>
-                  <td className="px-3 py-2.5 text-right tabular-nums"><strong>{currency(rule.spent)}</strong>{rule.target && <span className="block text-slate-600 dark:text-purple-200/70 sm:inline"> / {rule.target}</span>}</td>
-                </tr>)}
-              </tbody>
-            </table>
+          <div className="mt-3 space-y-2.5" aria-label="Progresso por produto ou categoria">
+            {scope.map((rule) => {
+              const targetVal = parseMaskedBrl(rule.target);
+              const spentVal = Number(rule.spent || 0);
+              const itemDone = targetVal > 0 && spentVal >= targetVal;
+              const itemPercent = targetVal > 0
+                ? (itemDone ? 100 : spentVal > 0 ? Math.min(99, Math.max(1, Math.round((spentVal / targetVal) * 100))) : 0)
+                : 0;
+              return (
+                <div
+                  key={rule.key}
+                  className="rounded-xl border border-purple-100 bg-white/80 p-3 dark:border-purple-900/50 dark:bg-purple-950/30"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="min-w-0 truncate text-xs font-bold text-slate-800 dark:text-purple-100">
+                      {rule.name}
+                    </span>
+                    <div className="flex shrink-0 items-center gap-1.5 text-xs tabular-nums">
+                      <span className="font-bold text-purple-800 dark:text-purple-200">
+                        {currency(spentVal)}
+                      </span>
+                      {rule.target && (
+                        <span className="text-slate-500 dark:text-purple-300/70">
+                          / {rule.target}
+                        </span>
+                      )}
+                      {targetVal > 0 && (
+                        <span
+                          className={`ml-1 rounded-md px-1.5 py-0.5 text-[10px] font-extrabold ${
+                            itemDone
+                              ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                              : 'bg-purple-100 text-purple-800 dark:bg-purple-900/60 dark:text-purple-200'
+                          }`}
+                        >
+                          {itemPercent}%
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                  {targetVal > 0 && (
+                    <div
+                      className="mt-2 h-2 w-full overflow-hidden rounded-full bg-purple-100 dark:bg-purple-900/60"
+                      role="progressbar"
+                      aria-valuenow={itemPercent}
+                      aria-valuemin={0}
+                      aria-valuemax={100}
+                    >
+                      <div
+                        className={`h-full rounded-full transition-all duration-500 ${
+                          itemDone
+                            ? 'bg-gradient-to-r from-emerald-500 to-teal-400'
+                            : 'bg-gradient-to-r from-purple-600 to-indigo-500 dark:from-purple-400 dark:to-indigo-400'
+                        }`}
+                        style={{ width: `${itemPercent}%` }}
+                      />
+                    </div>
+                  )}
+                </div>
+              );
+            })}
           </div>
         )}
       </section>}

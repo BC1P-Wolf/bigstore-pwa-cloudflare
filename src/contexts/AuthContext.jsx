@@ -7,7 +7,8 @@ import {
   updateProfile,
   updatePassword,
   reauthenticateWithCredential,
-  EmailAuthProvider
+  EmailAuthProvider,
+  sendPasswordResetEmail
 } from 'firebase/auth';
 import { 
   doc, 
@@ -739,6 +740,41 @@ export function AuthProvider({ children }) {
   };
 
   /**
+   * Envia link gratuito de redefinição de senha via Firebase Authentication
+   */
+  const resetPassword = async (rawEmail) => {
+    const cleanEmail = String(rawEmail || '').trim();
+    if (!cleanEmail || !cleanEmail.includes('@')) {
+      throw new Error('Informe um e-mail válido.');
+    }
+    try {
+      auth.languageCode = 'pt-BR';
+      const continueUrl = typeof window !== 'undefined' ? `${window.location.origin}/login` : undefined;
+      try {
+        await sendPasswordResetEmail(
+          auth,
+          cleanEmail,
+          continueUrl ? { url: continueUrl, handleCodeInApp: false } : undefined
+        );
+      } catch (innerErr) {
+        if (innerErr?.code === 'auth/unauthorized-continue-uri' || innerErr?.code === 'auth/invalid-continue-uri') {
+          await sendPasswordResetEmail(auth, cleanEmail);
+        } else {
+          throw innerErr;
+        }
+      }
+    } catch (err) {
+      if (err?.code === 'auth/invalid-email') {
+        throw new Error('E-mail inválido.');
+      }
+      if (err?.code === 'auth/too-many-requests') {
+        throw new Error('Muitas tentativas. Aguarde alguns minutos e tente novamente.');
+      }
+      throw new Error(err?.message || 'Não foi possível enviar o link de recuperação.');
+    }
+  };
+
+  /**
    * Finaliza sessão
    */
   const logout = async () => {
@@ -765,6 +801,7 @@ export function AuthProvider({ children }) {
     updateUserPhone,
     updateUserProfile,
     updateUserPassword,
+    resetPassword,
     logout,
     userWallet,
     setUserWallet,
