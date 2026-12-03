@@ -26,8 +26,7 @@ async function campaignRequest(user, path, body) {
   const idToken = await user.getIdToken();
   const response = await fetchDashboardApi(path, {
     headers: { Authorization: `Bearer ${idToken}`, ...(body ? { 'Content-Type': 'application/json' } : {}) },
-    ...(body ? { method: 'POST', body: JSON.stringify(body) } : {}),
-    cache: 'no-store',
+    ...(body ? { method: 'POST', body: JSON.stringify(body), cache: 'no-store' } : {}),
   });
   const data = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(data.error || 'Não foi possível carregar a campanha.');
@@ -209,6 +208,15 @@ function PrivateRanking({ rows, customerName, referral }) {
   );
 }
 
+function parseMaskedBrl(value) {
+  if (typeof value === 'number') return Number.isFinite(value) ? value : 0;
+  const raw = String(value || '').trim();
+  if (!raw) return 0;
+  const normalized = raw.replace(/[^\d,.-]/g, '').replace(/\./g, '').replace(',', '.');
+  const num = Number(normalized);
+  return Number.isFinite(num) ? Math.max(0, num) : 0;
+}
+
 function RulesAndProgress({ campaign, progress }) {
   const referral = campaign.category.startsWith('referral_');
   const draw = campaign.category.endsWith('_draw');
@@ -224,6 +232,25 @@ function RulesAndProgress({ campaign, progress }) {
   }));
   const scope = campaign.eligibleScope === 'category' ? categoryRules : campaign.eligibleScope === 'product' ? productRules : [];
   const eligible = referral ? progress.referralsCount > 0 : progress.totalSpent > 0;
+
+  let goalPercent = null;
+  let goalBarLabel = '';
+  if (!rank && !draw) {
+    if (referral) {
+      const targetRefs = Math.max(1, Number(campaign.targetReferralsCount || 1));
+      const curRefs = Number(progress.referralsCount || 0);
+      goalPercent = progress.goalAchieved ? 100 : curRefs > 0 ? Math.min(99, Math.max(1, Math.round((curRefs / targetRefs) * 100))) : 0;
+      goalBarLabel = `${curRefs} / ${targetRefs} ${targetRefs === 1 ? 'indicação válida' : 'indicações válidas'}`;
+    } else if (!campaign.perProductGoalEnabled) {
+      const targetSpend = parseMaskedBrl(campaign.targetSpendMasked);
+      const curSpend = Number(progress.totalSpent || 0);
+      if (targetSpend > 0) {
+        goalPercent = progress.goalAchieved ? 100 : curSpend > 0 ? Math.min(99, Math.max(1, Math.round((curSpend / targetSpend) * 100))) : 0;
+        goalBarLabel = `${currency(curSpend)} / ${campaign.targetSpendMasked || currency(targetSpend)}`;
+      }
+    }
+  }
+
   return (
     <>
       {!rank && <section className={panel}>
@@ -237,6 +264,28 @@ function RulesAndProgress({ campaign, progress }) {
           <p className="text-xs font-semibold text-purple-700 dark:text-purple-300">
             {referral ? 'Indicações válidas' : 'Compras válidas'}
           </p>
+          {goalPercent !== null && (
+            <div className="mt-2.5">
+              <div className="mb-1 flex items-center justify-between text-xs font-semibold text-purple-800 dark:text-purple-200">
+                <span>{goalBarLabel}</span>
+                <span className="tabular-nums">{goalPercent}%</span>
+              </div>
+              <div
+                className="h-2.5 w-full overflow-hidden rounded-full bg-purple-200/80 dark:bg-purple-900/60"
+                role="progressbar"
+                aria-valuenow={goalPercent}
+                aria-valuemin={0}
+                aria-valuemax={100}
+              >
+                <div
+                  className={`h-full rounded-full transition-all duration-300 ${
+                    progress.goalAchieved ? 'bg-emerald-500' : 'bg-purple-600 dark:bg-purple-400'
+                  }`}
+                  style={{ width: `${goalPercent}%` }}
+                />
+              </div>
+            </div>
+          )}
           {referral && progress.pendingReferralsCount > 0 && <p className="mt-2 text-sm">{progress.pendingReferralsCount} aguardando validação.</p>}
           {draw && <p className="mt-2 text-sm font-semibold">{eligible ? 'Você garantiu uma participação.' : 'Você ainda não tem uma participação.'}</p>}
           {!draw && progress.goalAchieved && <p className="mt-2 text-sm font-semibold">Meta atingida.</p>}
