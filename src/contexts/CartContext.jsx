@@ -3,6 +3,7 @@ import {
   calculateItemTotal,
   calculateMontanteItem,
   getCanonicalCartCategory,
+  isComboProduct,
   isMontanteProduct,
 } from '../services/orderService';
 import { capitalizeProductName } from '../utils/textUtils';
@@ -51,21 +52,23 @@ export function CartProvider({ children }) {
 
     const normCategory = (product.category || '').toLowerCase();
     const isMontante = isMontanteProduct(product);
+    const isCombo = isComboProduct(product);
     const isRaspadinha = normCategory === 'raspadinha';
     const isService =
-      normCategory === 'service' ||
-      normCategory === 'serviço' ||
-      normCategory === 'servico' ||
-      normCategory === 'contas' ||
-      normCategory === 'conta';
-    const requiresHouse = !isRaspadinha && (isService || isMontante);
+      !isCombo &&
+      (normCategory === 'service' ||
+        normCategory === 'serviço' ||
+        normCategory === 'servico' ||
+        normCategory === 'contas' ||
+        normCategory === 'conta');
+    const requiresHouse = !isRaspadinha && (isService || isMontante || isCombo);
     const selectedHouse = requiresHouse ? normalizeHouseName(options?.house || options?.casa || '') : '';
 
     if (requiresHouse && !selectedHouse) {
       throw new Error('Selecione a casa de destino.');
     }
 
-    if ((isService || isMontante || product.requiresLink) && !trimmedLink) {
+    if ((isService || isMontante || isCombo || product.requiresLink) && !trimmedLink) {
       throw new Error('Informe o link de destino.');
     }
 
@@ -159,7 +162,8 @@ export function CartProvider({ children }) {
       if (existingIndex > -1) {
         const updated = [...baseList];
         const newQuantity = updated[existingIndex].quantity + initialQty;
-        const calc = calculateItemTotal(product.price, newQuantity, product.quantityPromotions);
+        const promotions = isCombo ? [] : product.quantityPromotions;
+        const calc = calculateItemTotal(product.price, newQuantity, promotions);
 
         updated[existingIndex] = {
           ...updated[existingIndex],
@@ -172,7 +176,12 @@ export function CartProvider({ children }) {
       }
 
       // Novo item no carrinho
-      const calc = calculateItemTotal(product.price, initialQty, product.quantityPromotions);
+      const promotions = isCombo ? [] : product.quantityPromotions;
+      const calc = calculateItemTotal(product.price, initialQty, promotions);
+      const comboItems = isCombo && Array.isArray(product.comboItems) ? product.comboItems : undefined;
+      const comboContas = isCombo && comboItems
+        ? comboItems.reduce((acc, ci) => acc + Math.max(1, Number(ci?.quantity) || 1), 0)
+        : undefined;
       const newItem = {
         cartItemId: `${product.id}-${Date.now()}-${Math.random().toString(36).substring(7)}`,
         id: product.id,
@@ -182,7 +191,8 @@ export function CartProvider({ children }) {
         category: product.category || 'Serviço',
         description: product.description || '',
         minOrderQuantity: minQty,
-        quantityPromotions: product.quantityPromotions || [],
+        quantityPromotions: promotions || [],
+        ...(comboItems ? { comboItems, contas: comboContas } : {}),
         ...(requiresHouse ? { house: selectedHouse } : {}),
         customLink: trimmedLink || null,
         quantity: initialQty,
@@ -203,7 +213,8 @@ export function CartProvider({ children }) {
       return prevItems.map((item) => {
         if (item.cartItemId === cartItemId && !isMontanteProduct(item)) {
           const qty = Math.max(item.minOrderQuantity || 1, newQty);
-          const calc = calculateItemTotal(item.price, qty, item.quantityPromotions);
+          const promotions = isComboProduct(item) ? [] : item.quantityPromotions;
+          const calc = calculateItemTotal(item.price, qty, promotions);
           return {
             ...item,
             quantity: qty,

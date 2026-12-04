@@ -82,8 +82,10 @@ export default function Home() {
       product.deliveryMode === 'proxy_impulse';
     const isMontante = normCategory === 'montante';
     const isRaspadinha = normCategory === 'raspadinha';
+    const isCombo = normCategory === 'combo';
     const isService =
       !isRecargas &&
+      !isCombo &&
       (normCategory === 'service' ||
         normCategory === 'serviço' ||
         normCategory === 'servico' ||
@@ -93,6 +95,8 @@ export default function Home() {
     let matchCategory = true;
     if (selectedCategory === 'service') {
       matchCategory = isService;
+    } else if (selectedCategory === 'combo') {
+      matchCategory = isCombo;
     } else if (selectedCategory === 'montante') {
       matchCategory = isMontante;
     } else if (selectedCategory === 'raspadinha') {
@@ -151,6 +155,17 @@ export default function Home() {
             }`}
           >
             <span>Contas</span>
+          </button>
+
+          <button
+            onClick={() => setSelectedCategory('combo')}
+            className={`px-3.5 py-1.5 rounded-xl text-sm font-bold whitespace-nowrap transition active:scale-95 flex items-center gap-1.5 ${
+              selectedCategory === 'combo'
+                ? 'bg-violet-600 text-white shadow-md shadow-violet-600/30'
+                : 'bg-white dark:bg-[#16122c] text-slate-600 dark:text-purple-300 border border-purple-200 dark:border-purple-900/50 hover:bg-purple-50 dark:hover:bg-purple-950/40'
+            }`}
+          >
+            <span>Combos</span>
           </button>
 
           <button

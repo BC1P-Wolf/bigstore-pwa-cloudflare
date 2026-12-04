@@ -5,7 +5,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { usePlatform } from '../contexts/PlatformContext';
 import { createPixPayment } from '../services/mercadopago';
 import { fetchCatalogVersion, useCatalogProducts } from '../services/catalogCache';
-import { isMontanteProduct } from '../services/orderService';
+import { isComboProduct, isMontanteProduct } from '../services/orderService';
 import { capitalizeProductName } from '../utils/textUtils';
 import { isNightShiftBrasilia } from '../utils/operatingHours';
 import TurnstileWidget from '../components/TurnstileWidget';
@@ -356,9 +356,11 @@ export default function Cart() {
       <div className="space-y-3">
         {cartItems.map((item) => {
           const isMontante = isMontanteProduct(item);
+          const isCombo = isComboProduct(item);
           const normCategory = (item.category || '').toLowerCase();
           const isService =
             !isMontante &&
+            !isCombo &&
             (normCategory === 'service' ||
               normCategory === 'serviço' ||
               normCategory === 'servico' ||
@@ -390,11 +392,13 @@ export default function Cart() {
                     <span className={`text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded ${
                       isMontante
                         ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
+                        : isCombo
+                        ? 'bg-violet-500/15 text-violet-600 dark:text-violet-400'
                         : isService
                         ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
                         : 'bg-purple-600/15 text-purple-600 dark:text-purple-400'
                     }`}>
-                      {isMontante ? 'Montante' : isService ? 'Contas' : 'Produto'}
+                      {isMontante ? 'Montante' : isCombo ? 'Combo' : isService ? 'Contas' : 'Produto'}
                     </span>
                     {isMontante && item.montanteRatePercent > 0 && (
                       <span className="text-[10px] font-bold bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 px-1.5 py-0.5 rounded">
@@ -421,6 +425,11 @@ export default function Cart() {
                   <h3 className={`font-bold text-xs text-slate-900 dark:text-white truncate ${isMontante ? '' : 'capitalize'}`}>
                     {isMontante ? `Montante de ${item.montanteAmount} Ap de ${item.montanteAp}x` : capitalizeProductName(item.name)}
                   </h3>
+                  {isCombo && Array.isArray(item.comboItems) && item.comboItems.length > 0 && (
+                    <p className="text-[11px] text-violet-600 dark:text-violet-300 mt-0.5 leading-snug">
+                      {item.comboItems.map((ci) => `${ci.quantity * item.quantity}x ${capitalizeProductName(ci.productName || 'Conta')}`).join(' · ')}
+                    </p>
+                  )}
 
                   <p className="text-[11px] text-slate-500 dark:text-purple-400 mt-0.5">
                     {isMontante

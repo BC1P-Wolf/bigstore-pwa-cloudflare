@@ -8,6 +8,10 @@ export function isMontanteProduct(productOrItem) {
   return String(productOrItem?.category || '').trim().toLowerCase() === 'montante';
 }
 
+export function isComboProduct(productOrItem) {
+  return String(productOrItem?.category || '').trim().toLowerCase() === 'combo';
+}
+
 export function getCanonicalCartCategory(productOrItem) {
   if (isMontanteProduct(productOrItem)) return 'montante';
   const cat = String(productOrItem?.category || '').trim().toLowerCase();

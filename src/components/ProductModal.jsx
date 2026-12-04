@@ -6,6 +6,7 @@ import { useCart } from '../contexts/CartContext';
 import {
   calculateItemTotal,
   calculateMontanteItem,
+  isComboProduct,
   isMontanteProduct,
   isValidMontanteSelection,
 } from '../services/orderService';
@@ -198,17 +199,19 @@ export default function ProductModal({ product, isOpen, onClose }) {
   const normCategory = (product.category || '').toLowerCase();
   const isRecargas = isRecargasProduct(product);
   const isMontante = isMontanteProduct(product);
+  const isCombo = isComboProduct(product);
   const isRaspadinha = normCategory === 'raspadinha';
   const isService =
     !isRecargas &&
+    !isCombo &&
     (normCategory === 'service' ||
       normCategory === 'serviço' ||
       normCategory === 'servico' ||
       normCategory === 'contas' ||
       normCategory === 'conta');
-  const requiresLink = !isRaspadinha && !isRecargas && (isService || isMontante);
+  const requiresLink = !isRaspadinha && !isRecargas && (isService || isMontante || isCombo);
   const availableHouses = isRaspadinha || isRecargas ? [] : getProductHouses(product);
-  const requiresHouse = !isRaspadinha && !isRecargas && (isService || isMontante) && availableHouses.length > 0;
+  const requiresHouse = !isRaspadinha && !isRecargas && (isService || isMontante || isCombo) && availableHouses.length > 0;
   const hasFiniteRaspadinhaStock =
     isRaspadinha && typeof product.stock === 'number' && Number.isFinite(product.stock);
   const raspadinhaAvailableStock = hasFiniteRaspadinhaStock
@@ -234,7 +237,7 @@ export default function ProductModal({ product, isOpen, onClose }) {
 
   const calculation = isMontante
     ? calculateMontanteItem(product, displayMontanteNumber)
-    : calculateItemTotal(product.price, quantity, product.quantityPromotions);
+    : calculateItemTotal(product.price, quantity, isCombo ? [] : product.quantityPromotions);
 
   const sortedMontanteTiers = isMontante && Array.isArray(product.montanteTiers)
     ? [...product.montanteTiers].sort((a, b) => Number(a.minAmount) - Number(b.minAmount))
@@ -477,13 +480,15 @@ export default function ProductModal({ product, isOpen, onClose }) {
                 ? 'bg-sky-600/90 text-white'
                 : isMontante
                 ? 'bg-emerald-600/90 text-white'
+                : isCombo
+                ? 'bg-violet-600/90 text-white'
                 : isRaspadinha
                 ? 'bg-indigo-600/90 text-white'
                 : isService 
                 ? 'bg-amber-500/90 text-white' 
                 : 'bg-slate-700/90 text-white'
             }`}>
-              {isRecargas ? 'Proxy' : isMontante ? 'Montante' : isRaspadinha ? 'Prêmios' : isService ? 'Contas' : 'Produto'}
+              {isRecargas ? 'Proxy' : isMontante ? 'Montante' : isCombo ? 'Combo' : isRaspadinha ? 'Prêmios' : isService ? 'Contas' : 'Produto'}
             </span>
           </div>
         </div>
@@ -525,6 +530,28 @@ export default function ProductModal({ product, isOpen, onClose }) {
                 : 'Disponível para entrega imediata.')}
             </p>
           </div>
+
+          {/* Composição do Combo */}
+          {isCombo && Array.isArray(product?.comboItems) && product.comboItems.length > 0 && (
+            <div className="bg-violet-50/70 dark:bg-violet-950/25 border border-violet-200 dark:border-violet-800/50 rounded-2xl p-3 space-y-2">
+              <div className="flex items-center justify-between text-xs font-bold text-violet-800 dark:text-violet-300">
+                <span>Contas incluídas neste combo</span>
+                <span>
+                  {product.comboItems.reduce((acc, ci) => acc + Math.max(1, Number(ci?.quantity) || 1), 0)} contas
+                </span>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {product.comboItems.map((ci, idx) => (
+                  <span
+                    key={`${ci.productId || idx}_${idx}`}
+                    className="text-xs px-2.5 py-1 rounded-lg bg-white dark:bg-[#20193d] text-violet-700 dark:text-violet-200 border border-violet-200 dark:border-violet-800/60 font-semibold"
+                  >
+                    {ci.quantity}x {capitalizeProductName(ci.productName || 'Conta')}
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
 
           {/* Tabela de % por Faixa de Montante */}
           {isMontante && sortedMontanteTiers.length > 0 && (

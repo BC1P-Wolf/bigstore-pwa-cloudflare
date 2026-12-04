@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { Tag, Sparkles, Star } from 'lucide-react';
 import ProductModal from './ProductModal';
 import { capitalizeProductName } from '../utils/textUtils';
-import { isMontanteProduct } from '../services/orderService';
+import { isComboProduct, isMontanteProduct } from '../services/orderService';
 
 const DEFAULT_PRODUCT_IMAGE = '/default-product.svg';
 
@@ -21,14 +21,22 @@ export default function ProductCard({ product }) {
     normCategory === 'proxy' ||
     product.deliveryMode === 'proxy_impulse';
   const isMontante = isMontanteProduct(product);
+  const isCombo = isComboProduct(product);
   const isRaspadinha = normCategory === 'raspadinha';
   const isService =
     !isRecargas &&
+    !isCombo &&
     (normCategory === 'service' ||
       normCategory === 'serviço' ||
       normCategory === 'servico' ||
       normCategory === 'contas' ||
       normCategory === 'conta');
+  const comboTotalAccounts = isCombo
+    ? Number(product.comboTotalAccounts) ||
+      (Array.isArray(product.comboItems)
+        ? product.comboItems.reduce((acc, item) => acc + Math.max(1, Number(item?.quantity) || 1), 0)
+        : 0)
+    : 0;
   const hasFiniteRaspadinhaStock =
     isRaspadinha && typeof product.stock === 'number' && Number.isFinite(product.stock);
   const raspadinhaStock = hasFiniteRaspadinhaStock ? Math.max(0, Math.floor(product.stock)) : null;
@@ -77,15 +85,25 @@ export default function ProductCard({ product }) {
                 ? 'bg-sky-600/90 text-white'
                 : isMontante
                 ? 'bg-emerald-600/90 text-white'
+                : isCombo
+                ? 'bg-violet-600/90 text-white'
                 : isRaspadinha
                 ? 'bg-indigo-600/90 text-white'
                 : isService 
                 ? 'bg-amber-500/90 text-white' 
                 : 'bg-slate-700/90 text-white'
             }`}>
-              {isRecargas ? 'Proxy' : isMontante ? 'Montante' : isRaspadinha ? 'Prêmios' : isService ? 'Contas' : 'Produto'}
+              {isRecargas ? 'Proxy' : isMontante ? 'Montante' : isCombo ? 'Combo' : isRaspadinha ? 'Prêmios' : isService ? 'Contas' : 'Produto'}
             </span>
           </div>
+
+          {isCombo && comboTotalAccounts > 0 && (
+            <div className="absolute top-2.5 right-2.5">
+              <span className="text-[10px] font-extrabold bg-slate-950/85 text-violet-200 px-2 py-0.5 rounded-md shadow-md border border-violet-400/25">
+                {comboTotalAccounts} contas
+              </span>
+            </div>
+          )}
 
           {isRaspadinhaOutOfStock && (
             <div className="absolute top-2.5 right-2.5">
