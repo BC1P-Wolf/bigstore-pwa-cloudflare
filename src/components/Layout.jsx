@@ -37,7 +37,7 @@ export default function Layout({ children }) {
             <span>Vendário</span>
             <span className="w-1 h-1 rounded-full bg-purple-400/60" />
             <span className="text-[10px] font-extrabold px-1.5 py-0.5 rounded-md bg-purple-50 dark:bg-purple-950/60 border border-purple-200 dark:border-purple-800 text-purple-700 dark:text-purple-300">
-              v6.3.0
+              v6.4.0
             </span>
           </div>
           <p className="text-[10px] text-slate-400 dark:text-purple-500/60">

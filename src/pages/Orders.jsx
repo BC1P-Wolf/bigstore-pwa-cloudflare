@@ -55,6 +55,77 @@ import { nativeNotifications } from '../utils/nativeNotifications';
  * 4. 'Concluído': Atendimento finalizado
  * 5. 'Cancelado': Cancelado ou cobrança Pix expirada
  */
+function formatComboRewardBadgeLabel(rw, comboQty = 1) {
+  const qty = Math.max(1, Number(comboQty) || 1);
+  if (rw.type === 'produto') {
+    return `${Math.max(1, Number(rw.quantity) || 1) * qty}x ${capitalizeProductName(rw.productName || 'Produto')}`;
+  }
+  if (rw.type === 'vip') {
+    const rawTier = String(rw.vipTierName || '').trim();
+    const tierLabel = rawTier
+      ? /^vip\b/i.test(rawTier)
+        ? rawTier
+        : `VIP ${rawTier}`
+      : `VIP ${rw.vipLevel || 1}`;
+    const days = Math.max(1, Number(rw.vipDays) || 15) * qty;
+    return `${tierLabel} (${days} ${days === 1 ? 'dia' : 'dias'})`;
+  }
+  if (rw.type === 'pix') {
+    return `Pix R$ ${(Number(rw.amount || 0) * qty).toFixed(2).replace('.', ',')}`;
+  }
+  return `Saldo R$ ${(Number(rw.amount || 0) * qty).toFixed(2).replace('.', ',')}`;
+}
+
+function ComboOrderBreakdown({ order }) {
+  const comboItems = Array.isArray(order?.comboItems) ? order.comboItems : [];
+  const comboRewards = Array.isArray(order?.comboRewards) ? order.comboRewards : [];
+  if (comboItems.length === 0 && comboRewards.length === 0) return null;
+
+  return (
+    <div className="space-y-1.5">
+      {comboItems.length > 0 && (
+        <div className="bg-violet-50/70 dark:bg-violet-950/25 border border-violet-200/80 dark:border-violet-800/50 rounded-xl px-2.5 py-2">
+          <span className="text-[10px] uppercase font-bold text-violet-700 dark:text-violet-300 block mb-1">
+            Contas do combo
+          </span>
+          <div className="flex flex-wrap gap-1">
+            {comboItems.map((ci, idx) => (
+              <span
+                key={`${ci.productId || idx}_${idx}`}
+                className="text-[11px] px-2 py-0.5 rounded-md bg-white dark:bg-[#20193d] text-violet-700 dark:text-violet-200 border border-violet-200/80 dark:border-violet-800/60 font-semibold"
+              >
+                {ci.quantity || 1}x {capitalizeProductName(ci.productName || 'Conta')}
+              </span>
+            ))}
+          </div>
+        </div>
+      )}
+      {comboRewards.length > 0 && (
+        <div className="bg-emerald-50/75 dark:bg-emerald-950/25 border border-emerald-200/80 dark:border-emerald-800/50 rounded-xl px-2.5 py-2">
+          <div className="flex items-center justify-between mb-1">
+            <span className="text-[10px] uppercase font-bold text-emerald-700 dark:text-emerald-300">
+              Premiações do combo
+            </span>
+            <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-700 dark:text-emerald-300">
+              {order.comboRewardsGranted ? 'Liberado' : 'Na conclusão'}
+            </span>
+          </div>
+          <div className="flex flex-wrap gap-1">
+            {comboRewards.map((rw, idx) => (
+              <span
+                key={`${rw.id || idx}_${idx}`}
+                className="text-[11px] px-2 py-0.5 rounded-md bg-white dark:bg-[#112622] text-emerald-800 dark:text-emerald-200 border border-emerald-200/80 dark:border-emerald-800/60 font-semibold"
+              >
+                {formatComboRewardBadgeLabel(rw, order.quantity)}
+              </span>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function getOrderCategory(order) {
   const st = String(order?.status || '').trim().toLowerCase();
   const ps = String(order?.paymentStatus || '').trim().toLowerCase();
@@ -296,6 +367,7 @@ function ArchivedOrderModal({ order, isOpen, onClose }) {
               Link: {order.customLink}
             </div>
           )}
+          <ComboOrderBreakdown order={order} />
         </div>
 
         {/* Histórico da Conversa */}
@@ -1104,7 +1176,8 @@ export default function Orders() {
                 const categoryType = getOrderCategory(order);
                 const normCategory = (order.category || '').toLowerCase();
                 const isMontante = normCategory === 'montante' || Number(order.montanteAmount || 0) > 0;
-                const isService = !isMontante && (normCategory === 'service' || normCategory === 'serviço' || normCategory === 'servico');
+                const isCombo = normCategory === 'combo';
+                const isService = !isMontante && !isCombo && (normCategory === 'service' || normCategory === 'serviço' || normCategory === 'servico');
                 const inProgress = categoryType === 'Em Progresso';
                 const isPendingPayment = categoryType === 'Aguardando Pagamento';
 
@@ -1166,7 +1239,9 @@ export default function Orders() {
                       </div>
                     </div>
 
-                    {(isService || isMontante) && order.customLink && (
+                    <ComboOrderBreakdown order={order} />
+
+                    {(isService || isMontante || isCombo) && order.customLink && (
                       <div className="bg-amber-500/10 border border-amber-500/20 rounded-xl p-2.5 flex items-center gap-2">
                         <Link2 className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0" />
                         <div className="min-w-0 flex-1">

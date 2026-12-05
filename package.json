@@ -1,6 +1,6 @@
 {
   "name": "vendario-pwa",
-  "version": "6.3.0",
+  "version": "6.4.0",
   "private": true,
   "dependencies": {
     "@testing-library/dom": "^10.4.2",
