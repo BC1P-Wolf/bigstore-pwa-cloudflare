@@ -553,6 +553,50 @@ export default function ProductModal({ product, isOpen, onClose }) {
             </div>
           )}
 
+          {/* Premiações do Combo */}
+          {isCombo && Array.isArray(product?.comboRewards) && product.comboRewards.length > 0 && (
+            <div className="bg-emerald-50/75 dark:bg-emerald-950/25 border border-emerald-200 dark:border-emerald-800/50 rounded-2xl p-3 space-y-2">
+              <div className="flex items-center justify-between text-xs font-bold text-emerald-800 dark:text-emerald-300">
+                <span className="flex items-center gap-1.5">
+                  <Gift className="w-3.5 h-3.5 shrink-0" />
+                  <span>Premiações incluídas</span>
+                </span>
+                <span>
+                  {product.comboRewards.length} {product.comboRewards.length === 1 ? 'prêmio' : 'prêmios'}
+                </span>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {product.comboRewards.map((rw, idx) => {
+                  let label = 'Prêmio';
+                  if (rw.type === 'produto') {
+                    label = `${Math.max(1, Number(rw.quantity) || 1)}x ${capitalizeProductName(rw.productName || 'Produto')}`;
+                  } else if (rw.type === 'vip') {
+                    const rawTier = String(rw.vipTierName || '').trim();
+                    const tierLabel = rawTier
+                      ? /^vip\b/i.test(rawTier)
+                        ? rawTier
+                        : `VIP ${rawTier}`
+                      : `VIP ${rw.vipLevel || 1}`;
+                    const days = Math.max(1, Number(rw.vipDays) || 15);
+                    label = `${tierLabel} (${days} ${days === 1 ? 'dia' : 'dias'})`;
+                  } else if (rw.type === 'pix') {
+                    label = `Pix R$ ${Number(rw.amount || 0).toFixed(2).replace('.', ',')}`;
+                  } else if (rw.type === 'saldo_carteira') {
+                    label = `Saldo R$ ${Number(rw.amount || 0).toFixed(2).replace('.', ',')}`;
+                  }
+                  return (
+                    <span
+                      key={`${rw.id || idx}_${idx}`}
+                      className="text-xs px-2.5 py-1 rounded-lg bg-white dark:bg-[#112622] text-emerald-800 dark:text-emerald-200 border border-emerald-200 dark:border-emerald-800/60 font-semibold"
+                    >
+                      {label}
+                    </span>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           {/* Tabela de % por Faixa de Montante */}
           {isMontante && sortedMontanteTiers.length > 0 && (
             <div className="bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/50 rounded-2xl p-3">
