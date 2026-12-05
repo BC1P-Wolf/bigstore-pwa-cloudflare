@@ -1,8 +1,8 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import WhatsAppSupportCard from '../components/WhatsAppSupportCard';
 import ReferralBanner from '../components/ReferralBanner';
 import ProductCard from '../components/ProductCard';
-import { Search, Layers } from 'lucide-react';
+import { Search, Layers, ChevronLeft, ChevronRight } from 'lucide-react';
 import { getActiveProducts, getCachedProducts } from '../services/productCacheService';
 import { sortProductsByLowestPrice } from '../utils/textUtils';
 
@@ -13,6 +13,71 @@ export default function Home() {
   const [catalogRetry, setCatalogRetry] = useState(0);
   const [selectedCategory, setSelectedCategory] = useState('all');
   const [searchTerm, setSearchTerm] = useState('');
+  const categoryScrollRef = useRef(null);
+  const dragStateRef = useRef({ isDown: false, startX: 0, scrollLeft: 0, moved: false });
+  const [canScrollLeft, setCanScrollLeft] = useState(false);
+  const [canScrollRight, setCanScrollRight] = useState(false);
+
+  const updateCategoryScrollButtons = useCallback(() => {
+    const el = categoryScrollRef.current;
+    if (!el) return;
+    setCanScrollLeft(el.scrollLeft > 4);
+    setCanScrollRight(el.scrollLeft + el.clientWidth < el.scrollWidth - 4);
+  }, []);
+
+  useEffect(() => {
+    updateCategoryScrollButtons();
+    window.addEventListener('resize', updateCategoryScrollButtons);
+    return () => window.removeEventListener('resize', updateCategoryScrollButtons);
+  }, [updateCategoryScrollButtons]);
+
+  const scrollCategoriesBy = (delta) => {
+    const el = categoryScrollRef.current;
+    if (!el) return;
+    el.scrollBy({ left: delta, behavior: 'smooth' });
+  };
+
+  const handleCategoryMouseDown = (e) => {
+    const el = categoryScrollRef.current;
+    if (!el) return;
+    dragStateRef.current = {
+      isDown: true,
+      startX: e.pageX - el.offsetLeft,
+      scrollLeft: el.scrollLeft,
+      moved: false,
+    };
+  };
+
+  const handleCategoryMouseMove = (e) => {
+    const el = categoryScrollRef.current;
+    const state = dragStateRef.current;
+    if (!el || !state.isDown) return;
+    const x = e.pageX - el.offsetLeft;
+    const walk = x - state.startX;
+    if (Math.abs(walk) > 5) {
+      state.moved = true;
+    }
+    if (state.moved) {
+      e.preventDefault();
+      el.scrollLeft = state.scrollLeft - walk;
+    }
+  };
+
+  const stopCategoryDrag = () => {
+    dragStateRef.current.isDown = false;
+    window.setTimeout(() => {
+      dragStateRef.current.moved = false;
+    }, 0);
+  };
+
+  const handleSelectCategory = (catKey, event) => {
+    if (dragStateRef.current.moved) {
+      event.preventDefault();
+      return;
+    }
+    setSelectedCategory(catKey);
+    event.currentTarget?.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+  };
 
   useEffect(() => {
     let active = true;
@@ -133,73 +198,67 @@ export default function Home() {
           />
         </div>
 
-        {/* Categorias PWA */}
-        <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar">
-          <button
-            onClick={() => setSelectedCategory('all')}
-            className={`px-3.5 py-1.5 rounded-xl text-sm font-bold whitespace-nowrap transition active:scale-95 ${
-              selectedCategory === 'all'
-                ? 'bg-purple-600 text-white shadow-md shadow-purple-600/30'
-                : 'bg-white dark:bg-[#16122c] text-slate-600 dark:text-purple-300 border border-purple-200 dark:border-purple-900/50 hover:bg-purple-50 dark:hover:bg-purple-950/40'
-            }`}
-          >
-            Todos
-          </button>
+        {/* Categorias PWA (arraste no mobile/mouse e setas no PC) */}
+        <div className="relative group/cats">
+          {canScrollLeft && (
+            <>
+              <div className="pointer-events-none absolute left-0 top-0 bottom-1 w-8 bg-gradient-to-r from-[#f8f7fc] dark:from-[#0f0b21] to-transparent z-10" />
+              <button
+                type="button"
+                aria-label="Rolar categorias para a esquerda"
+                onClick={() => scrollCategoriesBy(-180)}
+                className="hidden sm:flex items-center justify-center absolute left-0 top-1/2 -translate-y-[55%] z-20 w-7 h-7 rounded-full bg-white/95 dark:bg-[#1e183a]/95 border border-purple-200 dark:border-purple-700/60 text-purple-700 dark:text-purple-200 shadow-md hover:bg-purple-50 dark:hover:bg-purple-900/70 transition active:scale-95"
+              >
+                <ChevronLeft className="w-4 h-4" />
+              </button>
+            </>
+          )}
 
-          <button
-            onClick={() => setSelectedCategory('service')}
-            className={`px-3.5 py-1.5 rounded-xl text-sm font-bold whitespace-nowrap transition active:scale-95 flex items-center gap-1.5 ${
-              selectedCategory === 'service'
-                ? 'bg-amber-500 text-white shadow-md shadow-amber-500/30'
-                : 'bg-white dark:bg-[#16122c] text-slate-600 dark:text-purple-300 border border-purple-200 dark:border-purple-900/50 hover:bg-purple-50 dark:hover:bg-purple-950/40'
-            }`}
+          <div
+            ref={categoryScrollRef}
+            onScroll={updateCategoryScrollButtons}
+            onMouseDown={handleCategoryMouseDown}
+            onMouseMove={handleCategoryMouseMove}
+            onMouseUp={stopCategoryDrag}
+            onMouseLeave={stopCategoryDrag}
+            className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar select-none cursor-grab active:cursor-grabbing scroll-smooth touch-pan-x"
           >
-            <span>Contas</span>
-          </button>
+            {[
+              { key: 'all', label: 'Todos', activeClass: 'bg-purple-600 text-white shadow-md shadow-purple-600/30' },
+              { key: 'service', label: 'Contas', activeClass: 'bg-amber-500 text-white shadow-md shadow-amber-500/30' },
+              { key: 'combo', label: 'Combos', activeClass: 'bg-violet-600 text-white shadow-md shadow-violet-600/30' },
+              { key: 'montante', label: 'Montante', activeClass: 'bg-emerald-600 text-white shadow-md shadow-emerald-600/30' },
+              { key: 'raspadinha', label: 'Prêmios', activeClass: 'bg-purple-600 text-white shadow-md shadow-purple-600/30' },
+              { key: 'recargas', label: 'Proxy', activeClass: 'bg-sky-600 text-white shadow-md shadow-sky-600/30' },
+            ].map((cat) => (
+              <button
+                key={cat.key}
+                type="button"
+                onClick={(e) => handleSelectCategory(cat.key, e)}
+                className={`px-3.5 py-1.5 rounded-xl text-sm font-bold whitespace-nowrap transition active:scale-95 shrink-0 flex items-center gap-1.5 ${
+                  selectedCategory === cat.key
+                    ? cat.activeClass
+                    : 'bg-white dark:bg-[#16122c] text-slate-600 dark:text-purple-300 border border-purple-200 dark:border-purple-900/50 hover:bg-purple-50 dark:hover:bg-purple-950/40'
+                }`}
+              >
+                <span>{cat.label}</span>
+              </button>
+            ))}
+          </div>
 
-          <button
-            onClick={() => setSelectedCategory('combo')}
-            className={`px-3.5 py-1.5 rounded-xl text-sm font-bold whitespace-nowrap transition active:scale-95 flex items-center gap-1.5 ${
-              selectedCategory === 'combo'
-                ? 'bg-violet-600 text-white shadow-md shadow-violet-600/30'
-                : 'bg-white dark:bg-[#16122c] text-slate-600 dark:text-purple-300 border border-purple-200 dark:border-purple-900/50 hover:bg-purple-50 dark:hover:bg-purple-950/40'
-            }`}
-          >
-            <span>Combos</span>
-          </button>
-
-          <button
-            onClick={() => setSelectedCategory('montante')}
-            className={`px-3.5 py-1.5 rounded-xl text-sm font-bold whitespace-nowrap transition active:scale-95 flex items-center gap-1.5 ${
-              selectedCategory === 'montante'
-                ? 'bg-emerald-600 text-white shadow-md shadow-emerald-600/30'
-                : 'bg-white dark:bg-[#16122c] text-slate-600 dark:text-purple-300 border border-purple-200 dark:border-purple-900/50 hover:bg-purple-50 dark:hover:bg-purple-950/40'
-            }`}
-          >
-            <span>Montante</span>
-          </button>
-
-          <button
-            onClick={() => setSelectedCategory('raspadinha')}
-            className={`px-3.5 py-1.5 rounded-xl text-sm font-bold whitespace-nowrap transition active:scale-95 flex items-center gap-1.5 ${
-              selectedCategory === 'raspadinha'
-                ? 'bg-purple-600 text-white shadow-md shadow-purple-600/30'
-                : 'bg-white dark:bg-[#16122c] text-slate-600 dark:text-purple-300 border border-purple-200 dark:border-purple-900/50 hover:bg-purple-50 dark:hover:bg-purple-950/40'
-            }`}
-          >
-            <span>Prêmios</span>
-          </button>
-
-          <button
-            onClick={() => setSelectedCategory('recargas')}
-            className={`px-3.5 py-1.5 rounded-xl text-sm font-bold whitespace-nowrap transition active:scale-95 flex items-center gap-1.5 ${
-              selectedCategory === 'recargas'
-                ? 'bg-sky-600 text-white shadow-md shadow-sky-600/30'
-                : 'bg-white dark:bg-[#16122c] text-slate-600 dark:text-purple-300 border border-purple-200 dark:border-purple-900/50 hover:bg-purple-50 dark:hover:bg-purple-950/40'
-            }`}
-          >
-            <span>Proxy</span>
-          </button>
+          {canScrollRight && (
+            <>
+              <div className="pointer-events-none absolute right-0 top-0 bottom-1 w-8 bg-gradient-to-l from-[#f8f7fc] dark:from-[#0f0b21] to-transparent z-10" />
+              <button
+                type="button"
+                aria-label="Rolar categorias para a direita"
+                onClick={() => scrollCategoriesBy(180)}
+                className="hidden sm:flex items-center justify-center absolute right-0 top-1/2 -translate-y-[55%] z-20 w-7 h-7 rounded-full bg-white/95 dark:bg-[#1e183a]/95 border border-purple-200 dark:border-purple-700/60 text-purple-700 dark:text-purple-200 shadow-md hover:bg-purple-50 dark:hover:bg-purple-900/70 transition active:scale-95"
+              >
+                <ChevronRight className="w-4 h-4" />
+              </button>
+            </>
+          )}
         </div>
       </div>
 
