@@ -14,7 +14,7 @@ const labels = {
   spend_draw: 'Sorteio por compra',
   referral_draw: 'Sorteio por indicação',
 };
-const productCategories = { contas: 'Contas', montante: 'Montante', proxy: 'Proxy', raspadinha: 'Raspadinhas' };
+const productCategories = { contas: 'Contas', montante: 'Montante', proxy: 'Proxy', raspadinha: 'Raspadinhas', combo: 'Combos' };
 const panel = 'rounded-2xl border border-purple-100 bg-white p-4 shadow-sm dark:border-purple-900/50 dark:bg-[#161026]';
 const primary = 'rounded-xl bg-purple-700 px-4 py-2.5 text-sm font-bold text-white transition-colors hover:bg-purple-800 disabled:opacity-50';
 const input = 'w-full rounded-xl border border-purple-200 bg-transparent px-3 py-2 text-sm dark:border-purple-800';
