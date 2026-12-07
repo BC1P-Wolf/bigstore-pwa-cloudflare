@@ -455,46 +455,51 @@ export default function ProductModal({ product, isOpen, onClose }) {
     <>
     <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/60 backdrop-blur-sm transition-opacity">
       <div 
-        className="w-full max-w-lg bg-white dark:bg-[#16122c] rounded-t-3xl sm:rounded-3xl border border-purple-200 dark:border-purple-900/60 shadow-2xl overflow-hidden max-h-[90vh] flex flex-col animate-in slide-in-from-bottom duration-200"
+        className="relative w-full max-w-lg bg-white dark:bg-[#16122c] rounded-t-3xl sm:rounded-3xl border border-purple-200 dark:border-purple-900/60 shadow-2xl overflow-hidden max-h-[90vh] flex flex-col animate-in slide-in-from-bottom duration-200"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Top Header */}
-        <div className="relative h-44 bg-gradient-to-tr from-purple-900 via-purple-800 to-indigo-900 overflow-hidden shrink-0">
-          <img 
-            src={imgSrc} 
-            alt={modalTitle}
-            onError={() => setImgError(true)}
-            className="w-full h-full object-cover opacity-85"
-          />
+        <button
+          onClick={onClose}
+          aria-label="Fechar"
+          className="absolute top-3.5 right-3.5 z-20 w-9 h-9 rounded-full bg-black/45 hover:bg-black/65 text-white flex items-center justify-center backdrop-blur-md transition active:scale-95 border border-white/15 shadow-lg"
+        >
+          <X className="w-5 h-5" />
+        </button>
 
-          <button
-            onClick={onClose}
-            className="absolute top-4 right-4 w-9 h-9 rounded-full bg-black/40 hover:bg-black/60 text-white flex items-center justify-center backdrop-blur-md transition active:scale-95"
-          >
-            <X className="w-5 h-5" />
-          </button>
+        {/* Scrollable Area: Imagem 1:1 até a borda + Conteúdo */}
+        <div className="flex-1 overflow-y-auto">
+          {/* Imagem 1:1 Edge-to-Edge */}
+          <div className="relative w-full aspect-square bg-slate-100 dark:bg-[#120d26] overflow-hidden">
+            <img
+              src={imgSrc}
+              alt={modalTitle}
+              onError={() => setImgError(true)}
+              className="w-full h-full object-cover"
+            />
+            <div className="pointer-events-none absolute inset-x-0 top-0 h-20 bg-gradient-to-b from-black/35 to-transparent" />
+            <div className="pointer-events-none absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-white dark:from-[#16122c] via-white/25 dark:via-[#16122c]/25 to-transparent" />
 
-          <div className="absolute bottom-3 left-4">
-            <span className={`text-[11px] font-bold uppercase tracking-wider px-2.5 py-1 rounded-full shadow-md backdrop-blur-md ${
-              isRecargas
-                ? 'bg-sky-600/90 text-white'
-                : isMontante
-                ? 'bg-emerald-600/90 text-white'
-                : isCombo
-                ? 'bg-violet-600/90 text-white'
-                : isRaspadinha
-                ? 'bg-indigo-600/90 text-white'
-                : isService 
-                ? 'bg-amber-500/90 text-white' 
-                : 'bg-slate-700/90 text-white'
-            }`}>
-              {isRecargas ? 'Proxy' : isMontante ? 'Montante' : isCombo ? 'Combo' : isRaspadinha ? 'Prêmios' : isService ? 'Contas' : 'Produto'}
-            </span>
+            <div className="absolute top-3.5 left-3.5 z-10">
+              <span className={`text-[11px] font-bold uppercase tracking-wider px-2.5 py-1 rounded-full shadow-md backdrop-blur-md ${
+                isRecargas
+                  ? 'bg-sky-600/90 text-white'
+                  : isMontante
+                  ? 'bg-emerald-600/90 text-white'
+                  : isCombo
+                  ? 'bg-violet-600/90 text-white'
+                  : isRaspadinha
+                  ? 'bg-indigo-600/90 text-white'
+                  : isService 
+                  ? 'bg-amber-500/90 text-white' 
+                  : 'bg-slate-700/90 text-white'
+              }`}>
+                {isRecargas ? 'Proxy' : isMontante ? 'Montante' : isCombo ? 'Combo' : isRaspadinha ? 'Prêmios' : isService ? 'Contas' : 'Produto'}
+              </span>
+            </div>
           </div>
-        </div>
 
-        {/* Content Body */}
-        <div className="p-5 overflow-y-auto space-y-4 flex-1">
+          {/* Content Body */}
+          <div className="px-5 pb-5 pt-2 space-y-4">
           <div>
             <h2 className="text-xl font-bold text-slate-900 dark:text-white">
               {modalTitle}
@@ -1031,6 +1036,7 @@ export default function ProductModal({ product, isOpen, onClose }) {
               )}
             </div>
           )}
+          </div>
         </div>
 
         {/* Action Buttons */}

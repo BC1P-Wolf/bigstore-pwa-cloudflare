@@ -277,9 +277,16 @@ export default function Home() {
         </div>
       )}
       {loading ? (
-        <div className="grid grid-cols-2 gap-3 py-6">
+        <div className="grid grid-cols-2 gap-3.5 py-2">
           {[1, 2, 3, 4].map((i) => (
-            <div key={i} className="h-56 bg-purple-100/40 dark:bg-purple-950/30 rounded-2xl animate-pulse" />
+            <div key={i} className="bg-white dark:bg-[#18132d] rounded-2xl border border-purple-100/80 dark:border-purple-900/50 overflow-hidden animate-pulse">
+              <div className="aspect-square w-full bg-purple-100/60 dark:bg-purple-950/50" />
+              <div className="p-3.5 space-y-2">
+                <div className="h-3.5 w-3/4 rounded bg-purple-100/70 dark:bg-purple-900/40" />
+                <div className="h-3 w-full rounded bg-purple-100/50 dark:bg-purple-900/30" />
+                <div className="h-4 w-1/2 rounded bg-purple-100/70 dark:bg-purple-900/40 pt-1" />
+              </div>
+            </div>
           ))}
         </div>
       ) : catalogError && products.length === 0 ? null : sortedProducts.length === 0 ? (
