@@ -466,18 +466,18 @@ export default function ProductModal({ product, isOpen, onClose }) {
           <X className="w-5 h-5" />
         </button>
 
-        {/* Scrollable Area: Imagem 1:1 até a borda + Conteúdo */}
+        {/* Scrollable Area: Imagem dinâmica até a borda + Conteúdo */}
         <div className="flex-1 overflow-y-auto">
-          {/* Imagem 1:1 Edge-to-Edge */}
-          <div className="relative w-full aspect-square bg-slate-100 dark:bg-[#120d26] overflow-hidden">
+          {/* Imagem Dinâmica Edge-to-Edge */}
+          <div className="relative w-full bg-slate-100 dark:bg-[#120d26] overflow-hidden">
             <img
               src={imgSrc}
               alt={modalTitle}
               onError={() => setImgError(true)}
-              className="w-full h-full object-cover"
+              className="w-full h-auto max-h-[65vh] object-cover block"
             />
-            <div className="pointer-events-none absolute inset-x-0 top-0 h-20 bg-gradient-to-b from-black/35 to-transparent" />
-            <div className="pointer-events-none absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-white dark:from-[#16122c] via-white/25 dark:via-[#16122c]/25 to-transparent" />
+            <div className="pointer-events-none absolute inset-x-0 top-0 z-[2] h-16 bg-gradient-to-b from-black/35 to-transparent" />
+            <div className="pointer-events-none absolute inset-x-0 bottom-0 z-[2] h-12 bg-gradient-to-t from-white dark:from-[#16122c] via-white/20 dark:via-[#16122c]/20 to-transparent" />
 
             <div className="absolute top-3.5 left-3.5 z-10">
               <span className={`text-[11px] font-bold uppercase tracking-wider px-2.5 py-1 rounded-full shadow-md backdrop-blur-md ${

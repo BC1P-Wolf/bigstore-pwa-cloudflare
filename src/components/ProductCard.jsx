@@ -68,8 +68,8 @@ export default function ProductCard({ product }) {
         onClick={() => setModalOpen(true)}
         className="group relative bg-white dark:bg-[#18132d] rounded-2xl border border-purple-100 dark:border-purple-900/60 overflow-hidden shadow-sm hover:shadow-xl hover:shadow-purple-500/10 hover:border-purple-300 dark:hover:border-purple-700 transition-all duration-300 cursor-pointer flex flex-col"
       >
-        {/* Imagem do Produto (1:1) */}
-        <div className="relative aspect-square w-full bg-slate-100 dark:bg-[#120d26] overflow-hidden flex items-center justify-center">
+        {/* Imagem do Produto (Retrato 4:5) */}
+        <div className="relative aspect-[4/5] w-full bg-slate-100 dark:bg-[#120d26] overflow-hidden flex items-center justify-center">
           <img
             src={imgSrc}
             alt={cardTitle}
@@ -77,10 +77,10 @@ export default function ProductCard({ product }) {
             className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-500 ease-out"
             loading="lazy"
           />
-          <div className="pointer-events-none absolute inset-x-0 bottom-0 h-14 bg-gradient-to-t from-black/45 via-black/10 to-transparent" />
+          <div className="pointer-events-none absolute inset-x-0 bottom-0 z-[2] h-14 bg-gradient-to-t from-black/45 via-black/10 to-transparent" />
 
           {/* Badge de Categoria */}
-          <div className="absolute top-2 left-2">
+          <div className="absolute top-2 left-2 z-10">
             <span className={`text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-md shadow-sm backdrop-blur-md ${
               isRecargas
                 ? 'bg-sky-600/90 text-white'
@@ -99,7 +99,7 @@ export default function ProductCard({ product }) {
           </div>
 
           {isCombo && comboTotalAccounts > 0 && (
-            <div className="absolute top-2 right-2">
+            <div className="absolute top-2 right-2 z-10">
               <span className="text-[10px] font-extrabold bg-slate-950/85 backdrop-blur-md text-violet-200 px-2 py-0.5 rounded-md shadow-md border border-violet-400/25">
                 {comboTotalAccounts} contas
               </span>
@@ -107,7 +107,7 @@ export default function ProductCard({ product }) {
           )}
 
           {isRaspadinhaOutOfStock && (
-            <div className="absolute top-2 right-2">
+            <div className="absolute top-2 right-2 z-10">
               <span className="text-[10px] font-extrabold uppercase tracking-wider bg-rose-600/95 text-white px-2 py-0.5 rounded-md shadow-md">
                 Esgotado
               </span>
@@ -116,7 +116,7 @@ export default function ProductCard({ product }) {
 
           {/* Badge de Desconto Máximo (Serviço) ou Menor Taxa (Montante) */}
           {!isMontante && !isRaspadinhaOutOfStock && maxDiscount > 0 && (
-            <div className="absolute top-2 right-2">
+            <div className="absolute top-2 right-2 z-10">
               <span className="flex items-center gap-1 text-[10px] font-extrabold bg-gradient-to-r from-pink-500 to-purple-600 text-white px-2 py-0.5 rounded-md shadow-md">
                 <Tag className="w-3 h-3" />
                 <span>Até -{maxDiscount}%</span>
@@ -125,7 +125,7 @@ export default function ProductCard({ product }) {
           )}
 
           {isMontante && minMontanteRate !== null && (
-            <div className="absolute top-2 right-2">
+            <div className="absolute top-2 right-2 z-10">
               <span className="flex items-center gap-1 text-[10px] font-extrabold bg-gradient-to-r from-emerald-500 to-teal-600 text-white px-2 py-0.5 rounded-md shadow-md">
                 <Tag className="w-3 h-3" />
                 <span>{montanteTiers.length > 1 ? `A partir de ${minMontanteRate}%` : `Taxa ${minMontanteRate}%`}</span>
@@ -135,7 +135,7 @@ export default function ProductCard({ product }) {
 
           {/* Badge de Avaliação */}
           {Number(product.ratingCount) > 0 && (
-            <div className="absolute bottom-2 left-2">
+            <div className="absolute bottom-2 left-2 z-10">
               <span className="inline-flex items-center gap-1 text-[11px] font-extrabold bg-slate-950/80 backdrop-blur-md text-white px-2 py-0.5 rounded-lg shadow-md border border-white/10">
                 <Star className="w-3 h-3 fill-amber-400 text-amber-400" />
                 <span>{Number(product.ratingAverage || 5).toFixed(1)}</span>
