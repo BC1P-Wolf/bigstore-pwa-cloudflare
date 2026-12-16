@@ -5,7 +5,7 @@ import ProductCard from '../components/ProductCard';
 import { Search, Layers, ChevronLeft, ChevronRight } from 'lucide-react';
 import { getActiveProducts, getCachedProducts } from '../services/productCacheService';
 import { sortProductsByLowestPrice } from '../utils/textUtils';
-import { getAccountSubcategory, isMontanteApValidaProduct, isMontanteProduct } from '../services/orderService';
+import { getAccountSubcategory, isMontanteApValidaProduct, isMontanteProduct, resolveApValidaBounds } from '../services/orderService';
 
 export default function Home() {
   const [products, setProducts] = useState(() => getCachedProducts()?.products || []);
@@ -184,7 +184,9 @@ export default function Home() {
       matchCategory = isRecargas;
     }
 
-    const displayName = isMontante
+    const displayName = isMontanteApValida
+      ? `Montante de ${product.montanteMin || 200} · AP Válida ${resolveApValidaBounds(product).min}`
+      : isMontante
       ? `Montante de ${product.montanteMin || 100} Ap de ${product.montanteAp}x`
       : (product.name || '');
     const matchSearch =

@@ -61,7 +61,9 @@ export default function ProductCard({ product }) {
   const montanteMin = Number(product.montanteMin) || (isMontanteApValida ? 200 : 100);
   const montanteMax = Number(product.montanteMax) || 1000;
   const { min: apValidaMin, max: apValidaMax } = isMontanteApValida ? resolveApValidaBounds(product) : { min: 200, max: 1000 };
-  const cardTitle = isMontante
+  const cardTitle = isMontanteApValida
+    ? `Montante de ${montanteMin} · AP Válida ${apValidaMin}`
+    : isMontante
     ? `Montante de ${montanteMin} Ap de ${product.montanteAp}x`
     : capitalizeProductName(product.name);
 
