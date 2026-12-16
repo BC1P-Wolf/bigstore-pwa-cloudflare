@@ -1218,11 +1218,13 @@ export default function Orders() {
                             ? (order.productName ? formatMontanteTitle(order.productName, order.montanteAp) : `Montante de ${order.montanteAmount}${order.montanteAp ? ` Ap de ${order.montanteAp}x` : ''}`)
                             : capitalizeProductName(order.productName)}
                         </h3>
-                        <div className="flex items-center gap-2 mt-0.5 text-[11px] text-slate-500 dark:text-purple-400">
+                        <div className="flex items-center gap-2 mt-0.5 text-[11px] text-slate-500 dark:text-purple-400 flex-wrap">
                           {isMontante ? (
                             <>
                               <span>
-                                Taxa: <strong>{Number(order.montanteRatePercent || 0)}%</strong>
+                                {Number(order.apValidaAmount) > 0
+                                  ? <>Mont.: <strong>{Number(order.montanteRatePercent || 0)}%</strong> · AP Vál.: <strong>{Number(order.apValidaRatePercent || 0)}%</strong></>
+                                  : <>Taxa: <strong>{Number(order.montanteRatePercent || 0)}%</strong></>}
                               </span>
                               {order.contas && (
                                 <span>
@@ -1570,7 +1572,11 @@ export default function Orders() {
                             : capitalizeProductName(order.productName)}
                         </h4>
                         <p className="text-[11px] text-slate-500 dark:text-purple-400 mt-0.5">
-                          {isMontante ? `Taxa: ${Number(order.montanteRatePercent || 0)}%${order.contas ? ` · ${order.contas} ${order.contas === 1 ? 'conta' : 'contas'}` : ''}` : `Qtd: ${order.quantity}`} • Total: <strong className="text-purple-700 dark:text-purple-300">R$ {Number(order.totalPrice || order.total || 0).toFixed(2)}</strong>
+                          {isMontante
+                            ? (Number(order.apValidaAmount) > 0
+                                ? `Mont.: ${Number(order.montanteRatePercent || 0)}% · AP Vál.: ${Number(order.apValidaRatePercent || 0)}%${order.contas ? ` · ${order.contas} ${order.contas === 1 ? 'conta' : 'contas'}` : ''}`
+                                : `Taxa: ${Number(order.montanteRatePercent || 0)}%${order.contas ? ` · ${order.contas} ${order.contas === 1 ? 'conta' : 'contas'}` : ''}`)
+                            : `Qtd: ${order.quantity}`} • Total: <strong className="text-purple-700 dark:text-purple-300">R$ {Number(order.totalPrice || order.total || 0).toFixed(2)}</strong>
                         </p>
                       </div>
                       {order.completedAt && (
@@ -1839,7 +1845,11 @@ export default function Orders() {
                                   R$ {Number(order.totalPrice || order.total || 0).toFixed(2)}
                                 </span>
                                 <span className="text-[10px] text-slate-400 block">
-                                  {isMontante ? `Taxa: ${Number(order.montanteRatePercent || 0)}%${order.contas ? ` · ${order.contas} ${order.contas === 1 ? 'conta' : 'contas'}` : ''}` : `Qtd: ${order.quantity || 1}`}
+                                  {isMontante
+                                    ? (Number(order.apValidaAmount) > 0
+                                        ? `Mont.: ${Number(order.montanteRatePercent || 0)}% · AP Vál.: ${Number(order.apValidaRatePercent || 0)}%${order.contas ? ` · ${order.contas} ${order.contas === 1 ? 'conta' : 'contas'}` : ''}`
+                                        : `Taxa: ${Number(order.montanteRatePercent || 0)}%${order.contas ? ` · ${order.contas} ${order.contas === 1 ? 'conta' : 'contas'}` : ''}`)
+                                    : `Qtd: ${order.quantity || 1}`}
                                 </span>
                               </div>
                             </div>

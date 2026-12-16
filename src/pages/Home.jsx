@@ -5,6 +5,7 @@ import ProductCard from '../components/ProductCard';
 import { Search, Layers, ChevronLeft, ChevronRight } from 'lucide-react';
 import { getActiveProducts, getCachedProducts } from '../services/productCacheService';
 import { sortProductsByLowestPrice } from '../utils/textUtils';
+import { getAccountSubcategory, isMontanteApValidaProduct, isMontanteProduct } from '../services/orderService';
 
 export default function Home() {
   const [products, setProducts] = useState(() => getCachedProducts()?.products || []);
@@ -94,13 +95,17 @@ export default function Home() {
                     p.price === n?.price &&
                     p.status === n?.status &&
                     p.stock === n?.stock &&
+                    p.accountSubcategory === n?.accountSubcategory &&
                     p.deliveryMode === n?.deliveryMode &&
                     p.montanteMin === n?.montanteMin &&
                     p.montanteMax === n?.montanteMax &&
+                    p.apValidaMin === n?.apValidaMin &&
+                    p.apValidaMax === n?.apValidaMax &&
                     p.montanteAp === n?.montanteAp &&
                     p.name === n?.name &&
                     JSON.stringify(p.houses || null) === JSON.stringify(n?.houses || null) &&
                     JSON.stringify(p.montanteTiers || null) === JSON.stringify(n?.montanteTiers || null) &&
+                    JSON.stringify(p.apValidaTiers || null) === JSON.stringify(n?.apValidaTiers || null) &&
                     JSON.stringify(p.prizes || null) === JSON.stringify(n?.prizes || null) &&
                     JSON.stringify(p.quantityPromotions || null) === JSON.stringify(n?.quantityPromotions || null)
                   );
@@ -145,32 +150,43 @@ export default function Home() {
       normCategory === 'recarga' ||
       normCategory === 'proxy' ||
       product.deliveryMode === 'proxy_impulse';
-    const isMontante = normCategory === 'montante';
+    const isMontante = isMontanteProduct(product);
+    const isMontanteApValida = isMontanteApValidaProduct(product);
     const isRaspadinha = normCategory === 'raspadinha';
     const isCombo = normCategory === 'combo';
     const isService =
       !isRecargas &&
       !isCombo &&
+      !isMontante &&
+      !isMontanteApValida &&
       (normCategory === 'service' ||
         normCategory === 'serviço' ||
         normCategory === 'servico' ||
         normCategory === 'contas' ||
         normCategory === 'conta');
 
+    const accountSub = getAccountSubcategory(product);
+
     let matchCategory = true;
-    if (selectedCategory === 'service') {
-      matchCategory = isService;
-    } else if (selectedCategory === 'combo') {
-      matchCategory = isCombo;
+    if (selectedCategory === 'service_1') {
+      matchCategory = isService && accountSub === 'I';
+    } else if (selectedCategory === 'service_2') {
+      matchCategory = isService && accountSub === 'II';
+    } else if (selectedCategory === 'combo_1') {
+      matchCategory = isCombo && accountSub === 'I';
+    } else if (selectedCategory === 'combo_2') {
+      matchCategory = isCombo && accountSub === 'II';
     } else if (selectedCategory === 'montante') {
-      matchCategory = isMontante;
+      matchCategory = isMontante || isMontanteApValida;
     } else if (selectedCategory === 'raspadinha') {
       matchCategory = isRaspadinha;
     } else if (selectedCategory === 'recargas') {
       matchCategory = isRecargas;
     }
 
-    const displayName = isMontante ? `Montante de ${product.montanteMin || 100} Ap de ${product.montanteAp}x` : (product.name || '');
+    const displayName = isMontante
+      ? `Montante de ${product.montanteMin || 100} Ap de ${product.montanteAp}x`
+      : (product.name || '');
     const matchSearch =
       displayName.toLowerCase().includes(searchTerm.toLowerCase()) ||
       product.description?.toLowerCase().includes(searchTerm.toLowerCase());
@@ -225,8 +241,10 @@ export default function Home() {
           >
             {[
               { key: 'all', label: 'Todos', activeClass: 'bg-purple-600 text-white shadow-md shadow-purple-600/30' },
-              { key: 'service', label: 'Contas', activeClass: 'bg-amber-500 text-white shadow-md shadow-amber-500/30' },
-              { key: 'combo', label: 'Combos', activeClass: 'bg-violet-600 text-white shadow-md shadow-violet-600/30' },
+              { key: 'service_1', label: 'Contas I', activeClass: 'bg-amber-500 text-white shadow-md shadow-amber-500/30' },
+              { key: 'combo_1', label: 'Combos I', activeClass: 'bg-violet-600 text-white shadow-md shadow-violet-600/30' },
+              { key: 'service_2', label: 'Contas II', activeClass: 'bg-cyan-600 text-white shadow-md shadow-cyan-600/30' },
+              { key: 'combo_2', label: 'Combos II', activeClass: 'bg-fuchsia-600 text-white shadow-md shadow-fuchsia-600/30' },
               { key: 'montante', label: 'Montante', activeClass: 'bg-emerald-600 text-white shadow-md shadow-emerald-600/30' },
               { key: 'raspadinha', label: 'Prêmios', activeClass: 'bg-purple-600 text-white shadow-md shadow-purple-600/30' },
               { key: 'recargas', label: 'Proxy', activeClass: 'bg-sky-600 text-white shadow-md shadow-sky-600/30' },

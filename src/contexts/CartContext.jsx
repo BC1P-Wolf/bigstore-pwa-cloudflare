@@ -1,10 +1,14 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import {
   calculateItemTotal,
+  calculateMontanteApValidaItem,
   calculateMontanteItem,
+  getAccountSubcategory,
   getCanonicalCartCategory,
   isComboProduct,
+  isMontanteApValidaProduct,
   isMontanteProduct,
+  resolveApValidaBounds,
 } from '../services/orderService';
 import { capitalizeProductName } from '../utils/textUtils';
 import { normalizeHouseName } from '../utils/housesCatalog';
@@ -47,28 +51,35 @@ export function CartProvider({ children }) {
    * Impede mistura de categorias diferentes (Contas vs Montante) no mesmo carrinho.
    */
   const addToCart = (product, quantity = 1, customLink = '', options = {}) => {
-    const { montanteAmount: rawMontanteAmount, replaceCart = false } = options || {};
+    const {
+      montanteAmount: rawMontanteAmount,
+      apValidaAmount: rawApValidaAmount,
+      replaceCart = false,
+    } = options || {};
     const trimmedLink = (customLink || '').trim();
 
     const normCategory = (product.category || '').toLowerCase();
     const isMontante = isMontanteProduct(product);
+    const isMontanteApValida = isMontanteApValidaProduct(product);
+    const isAnyMontante = isMontante || isMontanteApValida;
     const isCombo = isComboProduct(product);
     const isRaspadinha = normCategory === 'raspadinha';
     const isService =
       !isCombo &&
+      !isAnyMontante &&
       (normCategory === 'service' ||
         normCategory === 'serviço' ||
         normCategory === 'servico' ||
         normCategory === 'contas' ||
         normCategory === 'conta');
-    const requiresHouse = !isRaspadinha && (isService || isMontante || isCombo);
+    const requiresHouse = !isRaspadinha && (isService || isAnyMontante || isCombo);
     const selectedHouse = requiresHouse ? normalizeHouseName(options?.house || options?.casa || '') : '';
 
     if (requiresHouse && !selectedHouse) {
       throw new Error('Selecione a casa de destino.');
     }
 
-    if ((isService || isMontante || isCombo || product.requiresLink) && !trimmedLink) {
+    if ((isService || isAnyMontante || isCombo || product.requiresLink) && !trimmedLink) {
       throw new Error('Informe o link de destino.');
     }
 
@@ -81,6 +92,7 @@ export function CartProvider({ children }) {
       if (currentCartCat !== incomingCat) {
         const CATEGORY_LABELS = {
           montante: 'Montante',
+          montante_ap_valida: 'Montante AP Válida',
           raspadinha: 'Raspadinha',
           contas: 'Contas',
         };
@@ -94,7 +106,7 @@ export function CartProvider({ children }) {
       }
     }
 
-    const willAddNewLine = isMontante
+    const willAddNewLine = isAnyMontante
       ? true
       : !cartItems.some(
           (item) =>
@@ -108,6 +120,50 @@ export function CartProvider({ children }) {
       );
       limitErr.code = 'CART_ITEM_LIMIT';
       throw limitErr;
+    }
+
+    if (isMontanteApValida) {
+      const { min: apMin, max: apMax } = resolveApValidaBounds(product);
+      const calc = calculateMontanteApValidaItem(product, rawMontanteAmount, rawApValidaAmount);
+      const accountsCount = Math.min(calc.maxContas, Math.max(1, Number(options.contas || options.accountsCount) || 1));
+      const newApValidaItem = {
+        cartItemId: `${product.id}-${calc.montanteAmount}-${calc.apValidaAmount}-${Date.now()}-${Math.random().toString(36).substring(7)}`,
+        id: product.id,
+        name: calc.displayName,
+        price: calc.total,
+        imageUrl: product.imageUrl || null,
+        category: 'Montante AP Válida',
+        description: product.description || '',
+        montanteMin: Number(product.montanteMin) || 200,
+        montanteMax: Number(product.montanteMax) || 1000,
+        apValidaMin: apMin,
+        apValidaMax: apMax,
+        montanteTiers: product.montanteTiers || [],
+        apValidaTiers: product.apValidaTiers || [],
+        baseRatePercent: product.baseRatePercent || calc.montanteRatePercent,
+        apValidaBaseRatePercent: product.apValidaBaseRatePercent || calc.apValidaRatePercent,
+        montanteAmount: calc.montanteAmount,
+        montanteRatePercent: calc.montanteRatePercent,
+        montantePrice: calc.montantePrice,
+        apValidaAmount: calc.apValidaAmount,
+        apValidaRatePercent: calc.apValidaRatePercent,
+        apValidaPrice: calc.apValidaPrice,
+        contas: accountsCount,
+        minOrderQuantity: 1,
+        quantityPromotions: [],
+        maxWalletPercent: resolveProductMaxWalletPercent(product),
+        house: selectedHouse,
+        customLink: trimmedLink || null,
+        quantity: 1,
+        discountPercent: 0,
+        totalPrice: calc.total,
+      };
+
+      setCartItems((prevItems) => {
+        const baseList = replaceCart ? [] : prevItems;
+        return [...baseList, newApValidaItem];
+      });
+      return;
     }
 
     if (isMontante) {
@@ -189,6 +245,7 @@ export function CartProvider({ children }) {
         price: Number(product.price),
         imageUrl: product.imageUrl || null,
         category: product.category || 'Serviço',
+        ...((isService || isCombo) ? { accountSubcategory: getAccountSubcategory(product) } : {}),
         description: product.description || '',
         minOrderQuantity: minQty,
         quantityPromotions: promotions || [],
@@ -211,7 +268,7 @@ export function CartProvider({ children }) {
   const updateQuantity = (cartItemId, newQty) => {
     setCartItems((prevItems) => {
       return prevItems.map((item) => {
-        if (item.cartItemId === cartItemId && !isMontanteProduct(item)) {
+        if (item.cartItemId === cartItemId && !isMontanteProduct(item) && !isMontanteApValidaProduct(item)) {
           const qty = Math.max(item.minOrderQuantity || 1, newQty);
           const promotions = isComboProduct(item) ? [] : item.quantityPromotions;
           const calc = calculateItemTotal(item.price, qty, promotions);
@@ -228,11 +285,27 @@ export function CartProvider({ children }) {
   };
 
   /**
-   * Atualiza o valor do montante (de 10 em 10) de um item Montante no carrinho
+   * Atualiza o valor do montante (de 10 em 10) de um item Montante ou Montante AP Válida no carrinho
    */
   const updateMontanteAmount = (cartItemId, nextAmount) => {
     setCartItems((prevItems) => {
       return prevItems.map((item) => {
+        if (item.cartItemId === cartItemId && isMontanteApValidaProduct(item)) {
+          const calc = calculateMontanteApValidaItem(item, nextAmount, item.apValidaAmount);
+          return {
+            ...item,
+            name: calc.displayName,
+            montanteAmount: calc.montanteAmount,
+            montanteRatePercent: calc.montanteRatePercent,
+            montantePrice: calc.montantePrice,
+            apValidaAmount: calc.apValidaAmount,
+            apValidaRatePercent: calc.apValidaRatePercent,
+            apValidaPrice: calc.apValidaPrice,
+            contas: Math.min(calc.maxContas, Math.max(1, Number(item.contas) || 1)),
+            price: calc.total,
+            totalPrice: calc.total,
+          };
+        }
         if (item.cartItemId === cartItemId && isMontanteProduct(item)) {
           const calc = calculateMontanteItem(item, nextAmount);
           return {
@@ -240,6 +313,33 @@ export function CartProvider({ children }) {
             name: calc.displayName,
             montanteAmount: calc.montanteAmount,
             montanteRatePercent: calc.ratePercent,
+            contas: Math.min(calc.maxContas, Math.max(1, Number(item.contas) || 1)),
+            price: calc.total,
+            totalPrice: calc.total,
+          };
+        }
+        return item;
+      });
+    });
+  };
+
+  /**
+   * Atualiza o valor da AP Válida (de 10 em 10) de um item Montante AP Válida no carrinho
+   */
+  const updateApValidaAmount = (cartItemId, nextApValidaAmount) => {
+    setCartItems((prevItems) => {
+      return prevItems.map((item) => {
+        if (item.cartItemId === cartItemId && isMontanteApValidaProduct(item)) {
+          const calc = calculateMontanteApValidaItem(item, item.montanteAmount, nextApValidaAmount);
+          return {
+            ...item,
+            name: calc.displayName,
+            montanteAmount: calc.montanteAmount,
+            montanteRatePercent: calc.montanteRatePercent,
+            montantePrice: calc.montantePrice,
+            apValidaAmount: calc.apValidaAmount,
+            apValidaRatePercent: calc.apValidaRatePercent,
+            apValidaPrice: calc.apValidaPrice,
             price: calc.total,
             totalPrice: calc.total,
           };
@@ -278,6 +378,7 @@ export function CartProvider({ children }) {
     addToCart,
     updateQuantity,
     updateMontanteAmount,
+    updateApValidaAmount,
     removeFromCart,
     clearCart,
     subtotal: Number(subtotal.toFixed(2)),

@@ -5,10 +5,14 @@ import ProxyPixModal from './ProxyPixModal';
 import { useCart } from '../contexts/CartContext';
 import {
   calculateItemTotal,
+  calculateMontanteApValidaItem,
   calculateMontanteItem,
+  getAccountSubcategory,
   isComboProduct,
+  isMontanteApValidaProduct,
   isMontanteProduct,
   isValidMontanteSelection,
+  resolveApValidaBounds,
 } from '../services/orderService';
 import {
   copyToClipboardSafe,
@@ -65,9 +69,11 @@ export default function ProductModal({ product, isOpen, onClose }) {
   const minQty = product?.minOrderQuantity || 1;
   const montanteMin = Number(product?.montanteMin) || 10;
   const montanteMax = Math.max(montanteMin, Number(product?.montanteMax) || 1000);
+  const { min: apValidaMin, max: apValidaMax } = resolveApValidaBounds(product);
 
   const [quantity, setQuantity] = useState(minQty);
   const [montanteInput, setMontanteInput] = useState(String(montanteMin));
+  const [apValidaInput, setApValidaInput] = useState(String(apValidaMin));
   const [customLink, setCustomLink] = useState('');
   const [selectedHouse, setSelectedHouse] = useState('');
   const [contasInput, setContasInput] = useState(1);
@@ -129,6 +135,12 @@ export default function ProductModal({ product, isOpen, onClose }) {
             ? String(draft.montanteInput)
             : String(Number(product?.montanteMin) || 10)
         );
+        const draftApBounds = resolveApValidaBounds(product);
+        setApValidaInput(
+          draft.apValidaInput != null && String(draft.apValidaInput).trim() !== ''
+            ? String(draft.apValidaInput)
+            : String(draftApBounds.min)
+        );
         setCustomLink(draft.customLink || '');
         const draftHouses = getProductHouses(product);
         setSelectedHouse(
@@ -144,6 +156,7 @@ export default function ProductModal({ product, isOpen, onClose }) {
       } else {
         setQuantity(product?.minOrderQuantity || 1);
         setMontanteInput(String(Number(product?.montanteMin) || 10));
+        setApValidaInput(String(resolveApValidaBounds(product).min));
         setCustomLink('');
         setSelectedHouse('');
         setContasInput(1);
@@ -187,31 +200,35 @@ export default function ProductModal({ product, isOpen, onClose }) {
     if (!isOpen || !product?.id) return;
     saveProductDraft(product.id, {
       montanteInput,
+      apValidaInput,
       quantity,
       customLink,
       selectedHouse,
       contasInput,
     });
-  }, [isOpen, product?.id, montanteInput, quantity, customLink, selectedHouse, contasInput]);
+  }, [isOpen, product?.id, montanteInput, apValidaInput, quantity, customLink, selectedHouse, contasInput]);
 
   if (!isOpen || !product) return null;
 
   const normCategory = (product.category || '').toLowerCase();
   const isRecargas = isRecargasProduct(product);
   const isMontante = isMontanteProduct(product);
+  const isMontanteApValida = isMontanteApValidaProduct(product);
+  const isAnyMontante = isMontante || isMontanteApValida;
   const isCombo = isComboProduct(product);
   const isRaspadinha = normCategory === 'raspadinha';
   const isService =
     !isRecargas &&
     !isCombo &&
+    !isAnyMontante &&
     (normCategory === 'service' ||
       normCategory === 'serviço' ||
       normCategory === 'servico' ||
       normCategory === 'contas' ||
       normCategory === 'conta');
-  const requiresLink = !isRaspadinha && !isRecargas && (isService || isMontante || isCombo);
+  const requiresLink = !isRaspadinha && !isRecargas && (isService || isAnyMontante || isCombo);
   const availableHouses = isRaspadinha || isRecargas ? [] : getProductHouses(product);
-  const requiresHouse = !isRaspadinha && !isRecargas && (isService || isMontante || isCombo) && availableHouses.length > 0;
+  const requiresHouse = !isRaspadinha && !isRecargas && (isService || isAnyMontante || isCombo) && availableHouses.length > 0;
   const hasFiniteRaspadinhaStock =
     isRaspadinha && typeof product.stock === 'number' && Number.isFinite(product.stock);
   const raspadinhaAvailableStock = hasFiniteRaspadinhaStock
@@ -235,17 +252,29 @@ export default function ProductModal({ product, isOpen, onClose }) {
       ? Math.floor(parsedTypedMontante)
       : montanteMin;
 
-  const calculation = isMontante
+  const parsedTypedApValida = Number(apValidaInput);
+  const displayApValidaNumber =
+    apValidaInput.trim() !== '' && Number.isFinite(parsedTypedApValida) && parsedTypedApValida > 0
+      ? Math.floor(parsedTypedApValida)
+      : apValidaMin;
+
+  const calculation = isMontanteApValida
+    ? calculateMontanteApValidaItem(product, displayMontanteNumber, displayApValidaNumber)
+    : isMontante
     ? calculateMontanteItem(product, displayMontanteNumber)
     : calculateItemTotal(product.price, quantity, isCombo ? [] : product.quantityPromotions);
 
-  const sortedMontanteTiers = isMontante && Array.isArray(product.montanteTiers)
+  const sortedMontanteTiers = isAnyMontante && Array.isArray(product.montanteTiers)
     ? [...product.montanteTiers].sort((a, b) => Number(a.minAmount) - Number(b.minAmount))
+    : [];
+
+  const sortedApValidaTiers = isMontanteApValida && Array.isArray(product.apValidaTiers)
+    ? [...product.apValidaTiers].sort((a, b) => Number(a.minAmount) - Number(b.minAmount))
     : [];
 
   // Identifica qual faixa de montante está ativa no momento
   const activeMontanteTier = (() => {
-    if (!isMontante || sortedMontanteTiers.length === 0) return null;
+    if (!isAnyMontante || sortedMontanteTiers.length === 0) return null;
     let matched = sortedMontanteTiers[0];
     for (const tier of sortedMontanteTiers) {
       if (calculation.montanteAmount >= Number(tier.minAmount)) {
@@ -255,7 +284,19 @@ export default function ProductModal({ product, isOpen, onClose }) {
     return matched;
   })();
 
+  const activeApValidaTier = (() => {
+    if (!isMontanteApValida || sortedApValidaTiers.length === 0) return null;
+    let matched = sortedApValidaTiers[0];
+    for (const tier of sortedApValidaTiers) {
+      if (calculation.apValidaAmount >= Number(tier.minAmount)) {
+        matched = tier;
+      }
+    }
+    return matched;
+  })();
+
   const activeMontanteTierMin = activeMontanteTier ? Number(activeMontanteTier.minAmount) : null;
+  const activeApValidaTierMin = activeApValidaTier ? Number(activeApValidaTier.minAmount) : null;
   const maxContas = Math.max(1, Number(activeMontanteTier?.contas) || 1);
   const effectiveContas = Math.min(maxContas, Math.max(1, Number(contasInput) || 1));
 
@@ -339,6 +380,17 @@ export default function ProductModal({ product, isOpen, onClose }) {
     setMontanteInput(String(next));
   };
 
+  const handleApValidaStep = (delta) => {
+    setErrorMessage('');
+    setMixedCartPendingAction(null);
+    const currentNumeric = Number(apValidaInput);
+    const base = Number.isFinite(currentNumeric) && currentNumeric > 0
+      ? Math.round(currentNumeric / 10) * 10
+      : apValidaMin;
+    const next = Math.min(apValidaMax, Math.max(apValidaMin, base + delta));
+    setApValidaInput(String(next));
+  };
+
   const executeAdd = (actionType, replaceCart = false) => {
     setErrorMessage('');
     setLinkError(false);
@@ -370,6 +422,56 @@ export default function ProductModal({ product, isOpen, onClose }) {
     if (requiresLink && !customLink.trim()) {
       setLinkError(true);
       setErrorMessage('Informe o link de destino.');
+      return;
+    }
+
+    if (isMontanteApValida) {
+      const exactMontante = Number(montanteInput);
+      if (!isValidMontanteSelection(exactMontante, montanteMin, montanteMax)) {
+        setErrorMessage(
+          `Informe um montante múltiplo de 10 entre ${montanteMin} e ${montanteMax}.`
+        );
+        return;
+      }
+      const exactApValida = Number(apValidaInput);
+      if (!isValidMontanteSelection(exactApValida, apValidaMin, apValidaMax)) {
+        setErrorMessage(
+          `Informe uma AP Válida múltipla de 10 entre ${apValidaMin} e ${apValidaMax}.`
+        );
+        return;
+      }
+
+      try {
+        addToCart(product, 1, customLink, {
+          montanteAmount: exactMontante,
+          apValidaAmount: exactApValida,
+          contas: effectiveContas,
+          house: selectedHouse,
+          replaceCart,
+        });
+
+        clearProductDraft(product.id);
+        setCustomLink('');
+        setSelectedHouse('');
+
+        if (actionType === 'buyNow') {
+          onClose();
+          navigate('/carrinho');
+        } else {
+          setAddedSuccess(true);
+          setTimeout(() => {
+            setAddedSuccess(false);
+            onClose();
+          }, 900);
+        }
+      } catch (err) {
+        if (err?.code === 'MIXED_CART_CATEGORY') {
+          setMixedCartPendingAction(actionType);
+          setErrorMessage(err.message);
+        } else {
+          setErrorMessage(err.message || 'Erro ao processar item.');
+        }
+      }
       return;
     }
 
@@ -445,9 +547,12 @@ export default function ProductModal({ product, isOpen, onClose }) {
     }
   };
 
-  const modalTitle = isMontante
+  const modalTitle = isMontanteApValida
+    ? `Montante de ${displayMontanteNumber} · AP Válida ${displayApValidaNumber}`
+    : isMontante
     ? `Montante de ${displayMontanteNumber} Ap de ${product.montanteAp}x`
     : capitalizeProductName(product.name);
+  const accountSub = getAccountSubcategory(product);
 
   const prizesList = Array.isArray(product?.prizes) ? product.prizes : [];
 
@@ -483,17 +588,19 @@ export default function ProductModal({ product, isOpen, onClose }) {
               <span className={`text-[11px] font-bold uppercase tracking-wider px-2.5 py-1 rounded-full shadow-md backdrop-blur-md ${
                 isRecargas
                   ? 'bg-sky-600/90 text-white'
+                  : isMontanteApValida
+                  ? 'bg-cyan-600/90 text-white'
                   : isMontante
                   ? 'bg-emerald-600/90 text-white'
                   : isCombo
-                  ? 'bg-violet-600/90 text-white'
+                  ? (accountSub === 'II' ? 'bg-fuchsia-600/90 text-white' : 'bg-violet-600/90 text-white')
                   : isRaspadinha
                   ? 'bg-indigo-600/90 text-white'
                   : isService 
-                  ? 'bg-amber-500/90 text-white' 
+                  ? (accountSub === 'II' ? 'bg-cyan-600/90 text-white' : 'bg-amber-500/90 text-white') 
                   : 'bg-slate-700/90 text-white'
               }`}>
-                {isRecargas ? 'Proxy' : isMontante ? 'Montante' : isCombo ? 'Combo' : isRaspadinha ? 'Prêmios' : isService ? 'Contas' : 'Produto'}
+                {isRecargas ? 'Proxy' : isMontanteApValida ? 'Montante AP Válida' : isMontante ? 'Montante' : isCombo ? `Combo ${accountSub}` : isRaspadinha ? 'Prêmios' : isService ? `Contas ${accountSub}` : 'Produto'}
               </span>
             </div>
           </div>
@@ -530,7 +637,9 @@ export default function ProductModal({ product, isOpen, onClose }) {
             )}
 
             <p className="text-sm text-slate-600 dark:text-purple-300/80 mt-1 leading-relaxed">
-              {product.description || (isMontante
+              {product.description || (isMontanteApValida
+                ? `Escolha o valor do montante (${montanteMin} a ${montanteMax}) e o valor de AP Válida (${apValidaMin} a ${apValidaMax}).`
+                : isMontante
                 ? `Selecione ou digite o montante desejado entre ${montanteMin} e ${montanteMax}.`
                 : 'Disponível para entrega imediata.')}
             </p>
@@ -603,7 +712,7 @@ export default function ProductModal({ product, isOpen, onClose }) {
           )}
 
           {/* Tabela de % por Faixa de Montante */}
-          {isMontante && sortedMontanteTiers.length > 0 && (
+          {isAnyMontante && sortedMontanteTiers.length > 0 && (
             <div className="bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/50 rounded-2xl p-3">
               <div className="flex items-center gap-1.5 text-xs font-bold text-emerald-700 dark:text-emerald-300 mb-2">
                 <Tag className="w-4 h-4" />
@@ -628,6 +737,38 @@ export default function ProductModal({ product, isOpen, onClose }) {
                     >
                       A partir de {tier.minAmount}: <strong>{tier.ratePercent}%</strong>
                       {tier.contas && Number(tier.contas) > 1 ? ` (até ${tier.contas} contas)` : ''}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* Tabela de % por Faixa de AP Válida */}
+          {isMontanteApValida && sortedApValidaTiers.length > 0 && (
+            <div className="bg-sky-50/70 dark:bg-sky-950/30 border border-sky-200 dark:border-sky-800/50 rounded-2xl p-3">
+              <div className="flex items-center gap-1.5 text-xs font-bold text-sky-700 dark:text-sky-300 mb-2">
+                <Tag className="w-4 h-4" />
+                <span>Tabela de Taxas (%) por AP Válida:</span>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {sortedApValidaTiers.map((tier, idx) => {
+                  const isActiveTier = Number(tier.minAmount) === activeApValidaTierMin;
+                  return (
+                    <button
+                      type="button"
+                      key={idx}
+                      onClick={() => {
+                        setErrorMessage('');
+                        setApValidaInput(String(Number(tier.minAmount)));
+                      }}
+                      className={`text-xs px-2.5 py-1 rounded-lg border font-medium transition active:scale-95 ${
+                        isActiveTier
+                          ? 'bg-sky-600 text-white border-sky-600 shadow-sm'
+                          : 'bg-white dark:bg-[#20193d] text-sky-700 dark:text-sky-300 border-sky-200 dark:border-sky-800/60 hover:border-sky-400'
+                      }`}
+                    >
+                      A partir de {tier.minAmount}: <strong>{tier.ratePercent}%</strong>
                     </button>
                   );
                 })}
@@ -690,7 +831,7 @@ export default function ProductModal({ product, isOpen, onClose }) {
           )}
 
           {/* Faixas de Desconto por Quantidade (Serviço / Recargas GB) */}
-          {!isMontante && product.quantityPromotions && product.quantityPromotions.length > 0 && (
+          {!isAnyMontante && product.quantityPromotions && product.quantityPromotions.length > 0 && (
             <div className="bg-purple-50 dark:bg-purple-950/40 border border-purple-200 dark:border-purple-800/50 rounded-2xl p-3">
               <div className="flex items-center gap-1.5 text-xs font-bold text-purple-700 dark:text-purple-300 mb-2">
                 <Tag className="w-4 h-4" />
@@ -823,55 +964,109 @@ export default function ProductModal({ product, isOpen, onClose }) {
           )}
 
           {/* Seletor de Valor do Montante OU Quantidade */}
-          {isMontante ? (
-            <div className="flex items-center justify-between gap-3 p-3.5 bg-emerald-50/60 dark:bg-emerald-950/20 rounded-2xl border border-emerald-200/70 dark:border-emerald-900/50">
-              <div>
-                <span className="text-xs font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-300 block">
-                  Valor do Montante
-                </span>
-                <span className="text-[11px] text-slate-500 dark:text-purple-300">
-                  Mín: <strong>{montanteMin}</strong> · Máx: <strong>{montanteMax}</strong>
-                </span>
+          {isAnyMontante ? (
+            <div className="space-y-3">
+              <div className="flex items-center justify-between gap-3 p-3.5 bg-emerald-50/60 dark:bg-emerald-950/20 rounded-2xl border border-emerald-200/70 dark:border-emerald-900/50">
+                <div>
+                  <span className="text-xs font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-300 block">
+                    Valor do Montante
+                  </span>
+                  <span className="text-[11px] text-slate-500 dark:text-purple-300">
+                    Mín: <strong>{montanteMin}</strong> · Máx: <strong>{montanteMax}</strong>
+                  </span>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => handleMontanteStep(-10)}
+                    disabled={Number(montanteInput) <= montanteMin}
+                    className="px-2.5 h-9 rounded-xl bg-white dark:bg-purple-900/60 border border-emerald-300 dark:border-emerald-700 text-emerald-700 dark:text-emerald-300 flex items-center justify-center font-extrabold text-xs disabled:opacity-40 disabled:cursor-not-allowed active:scale-95 transition"
+                  >
+                    -10
+                  </button>
+                  <input
+                    type="number"
+                    inputMode="numeric"
+                    min={montanteMin}
+                    max={montanteMax}
+                    step="10"
+                    value={montanteInput}
+                    onChange={(e) => {
+                      const cleaned = e.target.value.replace(/[^\d]/g, '');
+                      setMontanteInput(cleaned);
+                      if (errorMessage) setErrorMessage('');
+                    }}
+                    onBlur={() => {
+                      if (!montanteInput.trim()) {
+                        setMontanteInput(String(montanteMin));
+                      }
+                    }}
+                    aria-label="Valor do montante"
+                    className="w-20 h-9 text-center font-extrabold text-sm rounded-xl bg-white dark:bg-[#100c22] border border-emerald-300 dark:border-emerald-700 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => handleMontanteStep(10)}
+                    disabled={Number(montanteInput) >= montanteMax}
+                    className="px-2.5 h-9 rounded-xl bg-white dark:bg-purple-900/60 border border-emerald-300 dark:border-emerald-700 text-emerald-700 dark:text-emerald-300 flex items-center justify-center font-extrabold text-xs disabled:opacity-40 disabled:cursor-not-allowed active:scale-95 transition"
+                  >
+                    +10
+                  </button>
+                </div>
               </div>
 
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => handleMontanteStep(-10)}
-                  disabled={Number(montanteInput) <= montanteMin}
-                  className="px-2.5 h-9 rounded-xl bg-white dark:bg-purple-900/60 border border-emerald-300 dark:border-emerald-700 text-emerald-700 dark:text-emerald-300 flex items-center justify-center font-extrabold text-xs disabled:opacity-40 disabled:cursor-not-allowed active:scale-95 transition"
-                >
-                  -10
-                </button>
-                <input
-                  type="number"
-                  inputMode="numeric"
-                  min={montanteMin}
-                  max={montanteMax}
-                  step="10"
-                  value={montanteInput}
-                  onChange={(e) => {
-                    const cleaned = e.target.value.replace(/[^\d]/g, '');
-                    setMontanteInput(cleaned);
-                    if (errorMessage) setErrorMessage('');
-                  }}
-                  onBlur={() => {
-                    if (!montanteInput.trim()) {
-                      setMontanteInput(String(montanteMin));
-                    }
-                  }}
-                  aria-label="Valor do montante"
-                  className="w-20 h-9 text-center font-extrabold text-sm rounded-xl bg-white dark:bg-[#100c22] border border-emerald-300 dark:border-emerald-700 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                />
-                <button
-                  type="button"
-                  onClick={() => handleMontanteStep(10)}
-                  disabled={Number(montanteInput) >= montanteMax}
-                  className="px-2.5 h-9 rounded-xl bg-white dark:bg-purple-900/60 border border-emerald-300 dark:border-emerald-700 text-emerald-700 dark:text-emerald-300 flex items-center justify-center font-extrabold text-xs disabled:opacity-40 disabled:cursor-not-allowed active:scale-95 transition"
-                >
-                  +10
-                </button>
-              </div>
+              {isMontanteApValida && (
+                <div className="flex items-center justify-between gap-3 p-3.5 bg-sky-50/60 dark:bg-sky-950/20 rounded-2xl border border-sky-200/70 dark:border-sky-900/50">
+                  <div>
+                    <span className="text-xs font-bold uppercase tracking-wider text-sky-700 dark:text-sky-300 block">
+                      Valor da AP Válida
+                    </span>
+                    <span className="text-[11px] text-slate-500 dark:text-purple-300">
+                      Mín: <strong>{apValidaMin}</strong> · Máx: <strong>{apValidaMax}</strong>
+                    </span>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => handleApValidaStep(-10)}
+                      disabled={Number(apValidaInput) <= apValidaMin}
+                      className="px-2.5 h-9 rounded-xl bg-white dark:bg-purple-900/60 border border-sky-300 dark:border-sky-700 text-sky-700 dark:text-sky-300 flex items-center justify-center font-extrabold text-xs disabled:opacity-40 disabled:cursor-not-allowed active:scale-95 transition"
+                    >
+                      -10
+                    </button>
+                    <input
+                      type="number"
+                      inputMode="numeric"
+                      min={apValidaMin}
+                      max={apValidaMax}
+                      step="10"
+                      value={apValidaInput}
+                      onChange={(e) => {
+                        const cleaned = e.target.value.replace(/[^\d]/g, '');
+                        setApValidaInput(cleaned);
+                        if (errorMessage) setErrorMessage('');
+                      }}
+                      onBlur={() => {
+                        if (!apValidaInput.trim()) {
+                          setApValidaInput(String(apValidaMin));
+                        }
+                      }}
+                      aria-label="Valor da AP Válida"
+                      className="w-20 h-9 text-center font-extrabold text-sm rounded-xl bg-white dark:bg-[#100c22] border border-sky-300 dark:border-sky-700 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-sky-500"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => handleApValidaStep(10)}
+                      disabled={Number(apValidaInput) >= apValidaMax}
+                      className="px-2.5 h-9 rounded-xl bg-white dark:bg-purple-900/60 border border-sky-300 dark:border-sky-700 text-sky-700 dark:text-sky-300 flex items-center justify-center font-extrabold text-xs disabled:opacity-40 disabled:cursor-not-allowed active:scale-95 transition"
+                    >
+                      +10
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
           ) : (
             <div className="flex items-center justify-between p-3 bg-purple-50/60 dark:bg-purple-950/20 rounded-2xl border border-purple-100 dark:border-purple-900/40">
@@ -955,7 +1150,7 @@ export default function ProductModal({ product, isOpen, onClose }) {
           )}
 
           {/* Seletor de Contas para Montante */}
-          {isMontante && (
+          {isAnyMontante && (
             <div className="space-y-2 p-3.5 bg-purple-50/60 dark:bg-purple-950/20 rounded-2xl border border-purple-200/70 dark:border-purple-900/50">
               <div className="flex items-center justify-between">
                 <span className="text-xs font-bold uppercase tracking-wider text-purple-700 dark:text-purple-300 block">
@@ -990,22 +1185,31 @@ export default function ProductModal({ product, isOpen, onClose }) {
           )}
 
           {/* Resumo de Preço e Taxa/Desconto */}
-          <div className="p-3 bg-white dark:bg-[#1f173b] rounded-2xl border border-purple-200 dark:border-purple-800/60 flex items-center justify-between">
+          <div className="p-3 bg-white dark:bg-[#1f173b] rounded-2xl border border-purple-200 dark:border-purple-800/60 flex items-center justify-between gap-2 flex-wrap">
             <div>
               <span className="text-xs text-slate-500 dark:text-purple-300 block">Valor a Pagar:</span>
               <div className="flex items-baseline gap-2">
                 <span className="text-2xl font-black text-purple-700 dark:text-purple-300">
                   R$ {calculation.total.toFixed(2)}
                 </span>
-                {!isMontante && calculation.discountPercent > 0 && (
+                {!isAnyMontante && calculation.discountPercent > 0 && (
                   <span className="text-xs line-through text-slate-400 dark:text-purple-400/60">
                     R$ {calculation.subtotal.toFixed(2)}
                   </span>
                 )}
               </div>
+              {isMontanteApValida && (
+                <span className="text-[11px] text-slate-500 dark:text-purple-300/80 block mt-0.5">
+                  Montante R$ {calculation.montantePrice.toFixed(2)} ({calculation.montanteRatePercent}%) + AP Válida R$ {calculation.apValidaPrice.toFixed(2)} ({calculation.apValidaRatePercent}%)
+                </span>
+              )}
             </div>
 
-            {isMontante ? (
+            {isMontanteApValida ? (
+              <span className="text-xs font-bold bg-sky-500/20 text-sky-700 dark:text-sky-300 border border-sky-500/30 px-2.5 py-1 rounded-full">
+                {effectiveContas} {effectiveContas === 1 ? 'conta' : 'contas'}
+              </span>
+            ) : isMontante ? (
               <span className="text-xs font-bold bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30 px-2.5 py-1 rounded-full">
                 Taxa: {calculation.ratePercent}% · {effectiveContas} {effectiveContas === 1 ? 'conta' : 'contas'}
               </span>

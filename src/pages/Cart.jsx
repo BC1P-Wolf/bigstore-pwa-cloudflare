@@ -5,7 +5,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { usePlatform } from '../contexts/PlatformContext';
 import { createPixPayment } from '../services/mercadopago';
 import { fetchCatalogVersion, useCatalogProducts } from '../services/catalogCache';
-import { isComboProduct, isMontanteProduct } from '../services/orderService';
+import { getAccountSubcategory, isComboProduct, isMontanteApValidaProduct, isMontanteProduct } from '../services/orderService';
 import { capitalizeProductName } from '../utils/textUtils';
 import { isNightShiftBrasilia } from '../utils/operatingHours';
 import TurnstileWidget from '../components/TurnstileWidget';
@@ -27,7 +27,7 @@ import {
 } from 'lucide-react';
 
 export default function Cart() {
-  const { cartItems, updateQuantity, updateMontanteAmount, removeFromCart, clearCart, subtotal, total, totalDiscount } = useCart();
+  const { cartItems, updateQuantity, updateMontanteAmount, updateApValidaAmount, removeFromCart, clearCart, subtotal, total, totalDiscount } = useCart();
   const { currentUser, userProfile, userWallet, userVip, refreshWallet } = useAuth();
   const { platformSettings } = usePlatform();
   const { data: catalogProducts = [], mutate: mutateCatalog } = useCatalogProducts({
@@ -356,10 +356,13 @@ export default function Cart() {
       <div className="space-y-3">
         {cartItems.map((item) => {
           const isMontante = isMontanteProduct(item);
+          const isMontanteApValida = isMontanteApValidaProduct(item);
+          const isAnyMontante = isMontante || isMontanteApValida;
           const isCombo = isComboProduct(item);
+          const accountSub = getAccountSubcategory(item);
           const normCategory = (item.category || '').toLowerCase();
           const isService =
-            !isMontante &&
+            !isAnyMontante &&
             !isCombo &&
             (normCategory === 'service' ||
               normCategory === 'serviço' ||
@@ -390,22 +393,29 @@ export default function Cart() {
                 <div className="flex-1 min-w-0">
                   <div className="flex items-center gap-1.5 mb-0.5 flex-wrap">
                     <span className={`text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded ${
-                      isMontante
+                      isMontanteApValida
+                        ? 'bg-sky-500/15 text-sky-600 dark:text-sky-400'
+                        : isMontante
                         ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
                         : isCombo
-                        ? 'bg-violet-500/15 text-violet-600 dark:text-violet-400'
+                        ? (accountSub === 'II' ? 'bg-fuchsia-500/15 text-fuchsia-600 dark:text-fuchsia-400' : 'bg-violet-500/15 text-violet-600 dark:text-violet-400')
                         : isService
-                        ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
+                        ? (accountSub === 'II' ? 'bg-cyan-500/15 text-cyan-600 dark:text-cyan-400' : 'bg-amber-500/15 text-amber-600 dark:text-amber-400')
                         : 'bg-purple-600/15 text-purple-600 dark:text-purple-400'
                     }`}>
-                      {isMontante ? 'Montante' : isCombo ? 'Combo' : isService ? 'Contas' : 'Produto'}
+                      {isMontanteApValida ? 'Montante AP Válida' : isMontante ? 'Montante' : isCombo ? `Combo ${accountSub}` : isService ? `Contas ${accountSub}` : 'Produto'}
                     </span>
-                    {isMontante && item.montanteRatePercent > 0 && (
+                    {isAnyMontante && item.montanteRatePercent > 0 && (
                       <span className="text-[10px] font-bold bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 px-1.5 py-0.5 rounded">
-                        Taxa {item.montanteRatePercent}%
+                        {isMontanteApValida ? `Mont. ${item.montanteRatePercent}%` : `Taxa ${item.montanteRatePercent}%`}
                       </span>
                     )}
-                    {isMontante && item.contas > 0 && (
+                    {isMontanteApValida && item.apValidaRatePercent > 0 && (
+                      <span className="text-[10px] font-bold bg-sky-500/15 text-sky-700 dark:text-sky-300 px-1.5 py-0.5 rounded">
+                        AP Vál. {item.apValidaRatePercent}%
+                      </span>
+                    )}
+                    {isAnyMontante && item.contas > 0 && (
                       <span className="text-[10px] font-bold bg-purple-500/15 text-purple-700 dark:text-purple-300 px-1.5 py-0.5 rounded">
                         {item.contas} {item.contas === 1 ? 'conta' : 'contas'}
                       </span>
@@ -415,15 +425,19 @@ export default function Cart() {
                         Casa: {item.house}
                       </span>
                     )}
-                    {!isMontante && item.discountPercent > 0 && (
+                    {!isAnyMontante && item.discountPercent > 0 && (
                       <span className="text-[10px] font-bold bg-green-500/15 text-green-600 dark:text-green-400 px-1.5 py-0.5 rounded">
                         -{item.discountPercent}% OFF
                       </span>
                     )}
                   </div>
 
-                  <h3 className={`font-bold text-xs text-slate-900 dark:text-white truncate ${isMontante ? '' : 'capitalize'}`}>
-                    {isMontante ? `Montante de ${item.montanteAmount} Ap de ${item.montanteAp}x` : capitalizeProductName(item.name)}
+                  <h3 className={`font-bold text-xs text-slate-900 dark:text-white truncate ${isAnyMontante ? '' : 'capitalize'}`}>
+                    {isMontanteApValida
+                      ? `Montante de ${item.montanteAmount} · AP Válida ${item.apValidaAmount}`
+                      : isMontante
+                      ? `Montante de ${item.montanteAmount} Ap de ${item.montanteAp}x`
+                      : capitalizeProductName(item.name)}
                   </h3>
                   {isCombo && Array.isArray(item.comboItems) && item.comboItems.length > 0 && (
                     <p className="text-[11px] text-violet-600 dark:text-violet-300 mt-0.5 leading-snug">
@@ -432,7 +446,9 @@ export default function Cart() {
                   )}
 
                   <p className="text-[11px] text-slate-500 dark:text-purple-400 mt-0.5">
-                    {isMontante
+                    {isMontanteApValida
+                      ? `Montante: ${item.montanteMin}–${item.montanteMax} · AP Válida: ${item.apValidaMin}–${item.apValidaMax}`
+                      : isMontante
                       ? `Faixa: ${item.montanteMin} a ${item.montanteMax}`
                       : `Preço: R$ ${item.price.toFixed(2)}`}
                   </p>
@@ -447,8 +463,8 @@ export default function Cart() {
                 </button>
               </div>
 
-              {/* Link Customizado Associado (Serviço ou Montante) */}
-              {(isService || isMontante) && item.customLink && (
+              {/* Link Customizado Associado (Serviço, Montante ou Combo) */}
+              {(isService || isAnyMontante || isCombo) && item.customLink && (
                 <div className="bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/40 rounded-xl p-2.5 flex items-center gap-2">
                   <Link2 className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0" />
                   <div className="min-w-0 flex-1">
@@ -463,8 +479,55 @@ export default function Cart() {
               )}
 
               {/* Controles de Quantidade / Montante e Total do Item */}
-              <div className="flex items-center justify-between pt-1 border-t border-purple-50 dark:border-purple-900/30">
-                {isMontante ? (
+              <div className="flex items-center justify-between pt-1 border-t border-purple-50 dark:border-purple-900/30 gap-2 flex-wrap">
+                {isMontanteApValida ? (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-[10px] font-bold text-emerald-600 dark:text-emerald-400">Mont.</span>
+                      <button
+                        onClick={() => updateMontanteAmount(item.cartItemId, (item.montanteAmount || item.montanteMin || 10) - 10)}
+                        disabled={(item.montanteAmount || 0) <= (item.montanteMin || 10)}
+                        aria-label={`Diminuir montante de ${item.name}`}
+                        className="px-2 h-7 rounded-lg bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 font-bold text-xs flex items-center justify-center disabled:opacity-40 transition active:scale-95"
+                      >
+                        -10
+                      </button>
+                      <span className="font-extrabold text-xs min-w-[2.75rem] text-center text-slate-900 dark:text-white">
+                        {item.montanteAmount}
+                      </span>
+                      <button
+                        onClick={() => updateMontanteAmount(item.cartItemId, (item.montanteAmount || item.montanteMin || 10) + 10)}
+                        disabled={item.montanteMax ? (item.montanteAmount || 0) >= item.montanteMax : false}
+                        aria-label={`Aumentar montante de ${item.name}`}
+                        className="px-2 h-7 rounded-lg bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 font-bold text-xs flex items-center justify-center disabled:opacity-40 transition active:scale-95"
+                      >
+                        +10
+                      </button>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-[10px] font-bold text-sky-600 dark:text-sky-400">AP</span>
+                      <button
+                        onClick={() => updateApValidaAmount(item.cartItemId, (item.apValidaAmount || item.apValidaMin || 10) - 10)}
+                        disabled={(item.apValidaAmount || 0) <= (item.apValidaMin || 10)}
+                        aria-label={`Diminuir AP válida de ${item.name}`}
+                        className="px-2 h-7 rounded-lg bg-sky-100 dark:bg-sky-950/60 text-sky-700 dark:text-sky-300 font-bold text-xs flex items-center justify-center disabled:opacity-40 transition active:scale-95"
+                      >
+                        -10
+                      </button>
+                      <span className="font-extrabold text-xs min-w-[2.75rem] text-center text-slate-900 dark:text-white">
+                        {item.apValidaAmount}
+                      </span>
+                      <button
+                        onClick={() => updateApValidaAmount(item.cartItemId, (item.apValidaAmount || item.apValidaMin || 10) + 10)}
+                        disabled={item.apValidaMax ? (item.apValidaAmount || 0) >= item.apValidaMax : false}
+                        aria-label={`Aumentar AP válida de ${item.name}`}
+                        className="px-2 h-7 rounded-lg bg-sky-100 dark:bg-sky-950/60 text-sky-700 dark:text-sky-300 font-bold text-xs flex items-center justify-center disabled:opacity-40 transition active:scale-95"
+                      >
+                        +10
+                      </button>
+                    </div>
+                  </div>
+                ) : isMontante ? (
                   <div className="flex items-center gap-2">
                     <button
                       onClick={() => updateMontanteAmount(item.cartItemId, (item.montanteAmount || item.montanteMin || 10) - 10)}

@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { Tag, Sparkles, Star } from 'lucide-react';
 import ProductModal from './ProductModal';
 import { capitalizeProductName } from '../utils/textUtils';
-import { isComboProduct, isMontanteProduct } from '../services/orderService';
+import { getAccountSubcategory, isComboProduct, isMontanteApValidaProduct, isMontanteProduct, resolveApValidaBounds } from '../services/orderService';
 
 const DEFAULT_PRODUCT_IMAGE = '/default-product.svg';
 
@@ -21,11 +21,15 @@ export default function ProductCard({ product }) {
     normCategory === 'proxy' ||
     product.deliveryMode === 'proxy_impulse';
   const isMontante = isMontanteProduct(product);
+  const isMontanteApValida = isMontanteApValidaProduct(product);
+  const isAnyMontante = isMontante || isMontanteApValida;
   const isCombo = isComboProduct(product);
   const isRaspadinha = normCategory === 'raspadinha';
+  const accountSub = getAccountSubcategory(product);
   const isService =
     !isRecargas &&
     !isCombo &&
+    !isAnyMontante &&
     (normCategory === 'service' ||
       normCategory === 'serviço' ||
       normCategory === 'servico' ||
@@ -41,7 +45,7 @@ export default function ProductCard({ product }) {
     isRaspadinha && typeof product.stock === 'number' && Number.isFinite(product.stock);
   const raspadinhaStock = hasFiniteRaspadinhaStock ? Math.max(0, Math.floor(product.stock)) : null;
   const isRaspadinhaOutOfStock = hasFiniteRaspadinhaStock && raspadinhaStock <= 0;
-  const hasPromotions = !isMontante && product.quantityPromotions && product.quantityPromotions.length > 0;
+  const hasPromotions = !isAnyMontante && product.quantityPromotions && product.quantityPromotions.length > 0;
 
   // Encontra o maior desconto disponível para Serviço
   const maxDiscount = hasPromotions
@@ -50,12 +54,13 @@ export default function ProductCard({ product }) {
 
   // Menor taxa disponível para Montante (se houver mais de 1 faixa)
   const montanteTiers = Array.isArray(product.montanteTiers) ? product.montanteTiers : [];
-  const minMontanteRate = isMontante && montanteTiers.length > 0
+  const minMontanteRate = isAnyMontante && montanteTiers.length > 0
     ? Math.min(...montanteTiers.map((t) => Number(t.ratePercent) || 100))
     : null;
 
-  const montanteMin = Number(product.montanteMin) || 100;
+  const montanteMin = Number(product.montanteMin) || (isMontanteApValida ? 200 : 100);
   const montanteMax = Number(product.montanteMax) || 1000;
+  const { min: apValidaMin, max: apValidaMax } = isMontanteApValida ? resolveApValidaBounds(product) : { min: 200, max: 1000 };
   const cardTitle = isMontante
     ? `Montante de ${montanteMin} Ap de ${product.montanteAp}x`
     : capitalizeProductName(product.name);
@@ -84,17 +89,19 @@ export default function ProductCard({ product }) {
             <span className={`text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-md shadow-sm backdrop-blur-md ${
               isRecargas
                 ? 'bg-sky-600/90 text-white'
+                : isMontanteApValida
+                ? 'bg-cyan-600/90 text-white'
                 : isMontante
                 ? 'bg-emerald-600/90 text-white'
                 : isCombo
-                ? 'bg-violet-600/90 text-white'
+                ? (accountSub === 'II' ? 'bg-fuchsia-600/90 text-white' : 'bg-violet-600/90 text-white')
                 : isRaspadinha
                 ? 'bg-indigo-600/90 text-white'
                 : isService 
-                ? 'bg-amber-500/90 text-white' 
+                ? (accountSub === 'II' ? 'bg-cyan-600/90 text-white' : 'bg-amber-500/90 text-white') 
                 : 'bg-slate-700/90 text-white'
             }`}>
-              {isRecargas ? 'Proxy' : isMontante ? 'Montante' : isCombo ? 'Combo' : isRaspadinha ? 'Prêmios' : isService ? 'Contas' : 'Produto'}
+              {isRecargas ? 'Proxy' : isMontanteApValida ? 'AP Válida' : isMontante ? 'Montante' : isCombo ? `Combo ${accountSub}` : isRaspadinha ? 'Prêmios' : isService ? `Contas ${accountSub}` : 'Produto'}
             </span>
           </div>
 
@@ -115,7 +122,7 @@ export default function ProductCard({ product }) {
           )}
 
           {/* Badge de Desconto Máximo (Serviço) ou Menor Taxa (Montante) */}
-          {!isMontante && !isRaspadinhaOutOfStock && maxDiscount > 0 && (
+          {!isAnyMontante && !isRaspadinhaOutOfStock && maxDiscount > 0 && (
             <div className="absolute top-2 right-2 z-10">
               <span className="flex items-center gap-1 text-[10px] font-extrabold bg-gradient-to-r from-pink-500 to-purple-600 text-white px-2 py-0.5 rounded-md shadow-md">
                 <Tag className="w-3 h-3" />
@@ -124,9 +131,13 @@ export default function ProductCard({ product }) {
             </div>
           )}
 
-          {isMontante && minMontanteRate !== null && (
+          {isAnyMontante && minMontanteRate !== null && (
             <div className="absolute top-2 right-2 z-10">
-              <span className="flex items-center gap-1 text-[10px] font-extrabold bg-gradient-to-r from-emerald-500 to-teal-600 text-white px-2 py-0.5 rounded-md shadow-md">
+              <span className={`flex items-center gap-1 text-[10px] font-extrabold text-white px-2 py-0.5 rounded-md shadow-md ${
+                isMontanteApValida
+                  ? 'bg-gradient-to-r from-sky-500 to-cyan-600'
+                  : 'bg-gradient-to-r from-emerald-500 to-teal-600'
+              }`}>
                 <Tag className="w-3 h-3" />
                 <span>{montanteTiers.length > 1 ? `A partir de ${minMontanteRate}%` : `Taxa ${minMontanteRate}%`}</span>
               </span>
@@ -152,7 +163,9 @@ export default function ProductCard({ product }) {
               {cardTitle}
             </h3>
             <p className="text-xs text-slate-500 dark:text-purple-300/70 line-clamp-2 mt-1 leading-relaxed">
-              {product.description || (isMontante
+              {product.description || (isMontanteApValida
+                ? `Montante ${montanteMin}–${montanteMax} · AP Válida ${apValidaMin}–${apValidaMax}.`
+                : isMontante
                 ? `Montante de ${montanteMin} até ${montanteMax}.`
                 : 'Clique para personalizar.')}
             </p>
