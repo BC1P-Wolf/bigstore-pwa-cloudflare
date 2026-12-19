@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { X, Send, MessageSquare, MessageCircle, Clock, Image, Loader2, Copy, Check } from 'lucide-react';
+import { X, Send, MessageSquare, MessageCircle, Clock, Image, Loader2, Copy, Check, AlertTriangle } from 'lucide-react';
 import { ref as dbRef, onValue as rtdbOnValue, query as rtdbQuery, orderByChild, limitToLast } from 'firebase/database';
 import { orderAttachmentPath } from "../services/orderAttachmentPath";
 import { rtdb, ensureRtdbOnline } from '../services/firebase';
@@ -697,7 +697,7 @@ export default function ChatModal({ order, isOpen, onClose }) {
                       )}
                       {msg.text && (
                         <div className="space-y-1.5">
-                          <div className="whitespace-pre-wrap">{String(msg.text)}</div>
+                          <div className="whitespace-pre-wrap break-words">{String(msg.text)}</div>
                           {(msg.isPixInstruction || (typeof msg.text === 'string' && msg.text.includes('Chave Pix'))) && detectedPixKey && (
                             <div className="mt-2 pt-2 border-t border-purple-200/50 dark:border-purple-800/60 flex items-center justify-between gap-2">
                               <span className="text-[10px] text-purple-600 dark:text-purple-300 font-semibold truncate">
@@ -741,7 +741,7 @@ export default function ChatModal({ order, isOpen, onClose }) {
         {floodWarning && (
           <div className="px-3.5 py-2 bg-amber-500/10 dark:bg-amber-500/15 border-t border-amber-500/30 text-amber-700 dark:text-amber-300 text-[11px] font-semibold flex items-center justify-between animate-in fade-in">
             <span className="flex items-center gap-1.5">
-              <span>⚠️</span>
+              <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
               <span>{floodWarning}</span>
             </span>
             <button 

@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { X, Send, MessageCircle, Clock, Image, Loader2, ShieldCheck, CheckCheck } from 'lucide-react';
+import { X, Send, MessageCircle, Clock, Image, Loader2, ShieldCheck, CheckCheck, AlertTriangle } from 'lucide-react';
 import {
   ref as dbRef,
   push as rtdbPush,
@@ -604,7 +604,7 @@ export default function SupportChatModal({ isOpen, onClose }) {
           {floodWarning && (
             <div className="mb-2 px-3.5 py-2 bg-amber-500/10 dark:bg-amber-500/15 border border-amber-500/30 rounded-xl text-amber-700 dark:text-amber-300 text-[11px] font-semibold flex items-center justify-between animate-in fade-in">
               <span className="flex items-center gap-1.5">
-                <span>⚠️</span>
+                <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
                 <span>{floodWarning}</span>
               </span>
               <button 

@@ -389,11 +389,6 @@ export default function ScratchcardTicketView({
     setIsScratchedLocal(true);
     setScratchProgress(100);
 
-    if (isWinner && !hasPlayedSoundRef.current) {
-      hasPlayedSoundRef.current = true;
-      playDiscreetWinSound();
-    }
-
     if (onReveal) {
       const ok = await onReveal(ticket.id);
       if (ok === false) {
@@ -402,7 +397,13 @@ export default function ScratchcardTicketView({
         scratchedPercentRef.current = 0;
         hasPlayedSoundRef.current = false;
         window.requestAnimationFrame(() => initCanvas());
+        return;
       }
+    }
+
+    if (isWinner && !hasPlayedSoundRef.current) {
+      hasPlayedSoundRef.current = true;
+      playDiscreetWinSound();
     }
   };
 

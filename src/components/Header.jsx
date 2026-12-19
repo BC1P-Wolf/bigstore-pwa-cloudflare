@@ -128,8 +128,8 @@ export default function Header() {
               className={`relative w-9 h-9 rounded-xl flex items-center justify-center font-bold text-sm hover:scale-105 transition active:scale-95 border ${
                 userVip?.isActive
                   ? userVip.level === 1
-                    ? "bg-amber-600/20 text-amber-300 border-amber-500/50 shadow-inner"
-                    : "bg-slate-300/20 text-slate-100 border-slate-300/50 shadow-inner"
+                    ? "bg-amber-500/15 dark:bg-amber-600/20 text-amber-800 dark:text-amber-300 border-amber-400/60 dark:border-amber-500/50 shadow-inner"
+                    : "bg-slate-200/80 dark:bg-slate-300/20 text-slate-800 dark:text-slate-100 border-slate-300 dark:border-slate-300/50 shadow-inner"
                   : "bg-purple-600/10 dark:bg-purple-500/20 text-purple-700 dark:text-purple-200 border-purple-200 dark:border-purple-800/50"
               }`}
               title={userVip?.isActive ? `${displayName} (VIP ${userVip.tierName})` : displayName}

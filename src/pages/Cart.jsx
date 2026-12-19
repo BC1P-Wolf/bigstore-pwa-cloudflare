@@ -286,8 +286,12 @@ export default function Cart() {
   const handleCheckoutClick = () => {
     if (cartItems.length === 0 || isSubmittingRef.current || loadingCheckout) return;
 
-    // Se for horário de madrugada (00h às 07h no horário de Brasília), exibe o aviso intuitivo antes de gerar o Pix
-    if (isNightShiftBrasilia()) {
+    const hasOperationalItems = cartItems.some(
+      (item) => String(item.category || '').trim().toLowerCase() !== 'raspadinha'
+    );
+
+    // Se for horário de madrugada (00h às 07h no horário de Brasília) com itens operacionais, exibe o aviso antes de gerar o Pix
+    if (hasOperationalItems && isNightShiftBrasilia()) {
       setShowNightModal(true);
       return;
     }
@@ -827,7 +831,24 @@ export default function Cart() {
             <div className="bg-purple-500/10 border border-purple-500/20 rounded-xl p-2.5 flex items-center justify-between text-xs text-purple-800 dark:text-purple-200">
               <div className="flex items-center gap-1.5">
                 <Award className="w-4 h-4 text-purple-500 shrink-0" />
-                <span>Desbloqueie até 1,0% de desconto acumulando compras no seu ciclo!</span>
+                <span>
+                  Desbloqueie até{' '}
+                  {(() => {
+                    const rawTiers = platformSettings?.vipConfig?.tiers;
+                    const tiers = Array.isArray(rawTiers)
+                      ? rawTiers
+                      : rawTiers && typeof rawTiers === 'object'
+                      ? Object.values(rawTiers)
+                      : [];
+                    const maxDiscount = tiers.reduce(
+                      (max, t) => Math.max(max, Number(t?.discountPercent || 0)),
+                      0
+                    );
+                    const pct = maxDiscount > 0 ? maxDiscount : 1;
+                    return pct.toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 2 });
+                  })()}
+                  % de desconto acumulando compras no seu ciclo!
+                </span>
               </div>
               <Link to="/perfil" className="font-bold underline text-purple-600 dark:text-purple-300 ml-2 whitespace-nowrap">
                 Ver VIP

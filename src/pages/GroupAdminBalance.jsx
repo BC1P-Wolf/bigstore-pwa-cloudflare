@@ -239,8 +239,9 @@ export default function GroupAdminBalance() {
                 {balanceData.pixKey}
               </p>
             ) : (
-              <p className="text-xs text-amber-600 dark:text-amber-400 font-medium mt-0.5">
-                ⚠ Nenhuma chave Pix cadastrada
+              <p className="text-xs text-amber-600 dark:text-amber-400 font-medium mt-0.5 flex items-center gap-1">
+                <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                <span>Nenhuma chave Pix cadastrada</span>
               </p>
             )}
           </div>

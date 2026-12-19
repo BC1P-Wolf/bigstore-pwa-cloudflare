@@ -102,6 +102,13 @@ export default function ProductModal({ product, isOpen, onClose }) {
 
   const prevOpenRef = useRef(false);
   const prevProductIdRef = useRef(null);
+  const closeTimerRef = useRef(null);
+
+  useEffect(() => {
+    return () => {
+      if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     setImgError(false);
@@ -459,7 +466,8 @@ export default function ProductModal({ product, isOpen, onClose }) {
           navigate('/carrinho');
         } else {
           setAddedSuccess(true);
-          setTimeout(() => {
+          if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
+          closeTimerRef.current = setTimeout(() => {
             setAddedSuccess(false);
             onClose();
           }, 900);
@@ -501,7 +509,8 @@ export default function ProductModal({ product, isOpen, onClose }) {
           navigate('/carrinho');
         } else {
           setAddedSuccess(true);
-          setTimeout(() => {
+          if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
+          closeTimerRef.current = setTimeout(() => {
             setAddedSuccess(false);
             onClose();
           }, 900);

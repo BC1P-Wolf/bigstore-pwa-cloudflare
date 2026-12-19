@@ -41,6 +41,7 @@ function period(campaign) {
 
 function rewardText(reward) {
   if (reward.kind === 'wallet') return `${reward.walletAmountMasked} em cashback`;
+  if (reward.kind === 'pix') return `${reward.pixAmountMasked || reward.walletAmountMasked || 'R$ 0,00'} via Pix`;
   if (reward.kind === 'vip') return `VIP ${reward.vipTierName || reward.vipLevel} por ${reward.vipDays} dias`;
   if (reward.montanteAmount) return `Montante de ${currency(reward.montanteAmount)} · ${reward.quantity} conta(s)`;
   return `${reward.quantity} × ${reward.productName || 'Produto'}`;
@@ -171,36 +172,49 @@ function PrizeTable({ prizes, goals }) {
   );
 }
 
-function PrivateRanking({ rows, customerName, referral }) {
+function PrivateRanking({ rows, customerName, referral, draw }) {
+  const HeaderIcon = draw ? Ticket : Trophy;
   return (
     <section className={`${panel} overflow-hidden !p-0`}>
       <h2 className="flex items-center gap-2 px-4 py-3.5 font-extrabold">
-        <Trophy className="h-4 w-4 text-purple-600 dark:text-purple-300" aria-hidden="true" /> Classificação
+        <HeaderIcon className="h-4 w-4 text-purple-600 dark:text-purple-300" aria-hidden="true" />{' '}
+        {draw ? 'Ranking de Tickets' : 'Classificação'}
       </h2>
       {rows.length === 0 ? (
-        <p className="px-4 pb-4 text-sm text-slate-600 dark:text-purple-200">Ainda não há participantes classificados.</p>
+        <p className="px-4 pb-4 text-sm text-slate-600 dark:text-purple-200">
+          {draw ? 'Ainda não há participantes com tickets.' : 'Ainda não há participantes classificados.'}
+        </p>
       ) : (
-        <table className="w-full text-left text-sm" aria-label="Classificação da campanha">
+        <table className="w-full text-left text-sm" aria-label={draw ? 'Ranking de tickets do sorteio' : 'Classificação da campanha'}>
           <thead className="bg-purple-50 text-xs text-purple-900 dark:bg-purple-950/60 dark:text-purple-200">
             <tr>
               <th scope="col" className="w-16 px-3 py-2 font-semibold">Posição</th>
               <th scope="col" className="px-3 py-2 font-semibold">Participante</th>
-              <th scope="col" className="px-3 py-2 text-right font-semibold">{referral ? 'Indicações' : 'Total em Pix'}</th>
+              <th scope="col" className="px-3 py-2 text-right font-semibold">
+                {draw ? 'Tickets' : referral ? 'Indicações' : 'Total em Pix'}
+              </th>
             </tr>
           </thead>
           <tbody className="divide-y divide-purple-100 dark:divide-purple-900/40">
-            {rows.map((row) => (
-              <tr key={row.position} className={row.isMe ? 'bg-purple-50/80 dark:bg-purple-950/55' : undefined}>
-                <th scope="row" className="whitespace-nowrap px-3 py-3 font-extrabold text-purple-800 dark:text-purple-200">{row.position}º</th>
-                <td className="break-words px-3 py-3">
-                  {row.isMe ? <strong>{customerName}</strong> : <span className="font-medium text-slate-700 dark:text-purple-100">{row.displayName || 'Cliente'}</span>}
-                  {row.isMe && customerName !== 'Você' && <span className="block text-xs font-medium text-purple-700 dark:text-purple-300">Você</span>}
-                </td>
-                <td className="whitespace-nowrap px-3 py-3 text-right font-semibold tabular-nums">
-                  {referral ? Number(row.metricValue).toLocaleString('pt-BR') : currency(row.metricValue)}
-                </td>
-              </tr>
-            ))}
+            {rows.map((row) => {
+              const val = Number(row.metricValue || 0);
+              return (
+                <tr key={row.position} className={row.isMe ? 'bg-purple-50/80 dark:bg-purple-950/55' : undefined}>
+                  <th scope="row" className="whitespace-nowrap px-3 py-3 font-extrabold text-purple-800 dark:text-purple-200">{row.position}º</th>
+                  <td className="break-words px-3 py-3">
+                    {row.isMe ? <strong>{customerName}</strong> : <span className="font-medium text-slate-700 dark:text-purple-100">{row.displayName || 'Cliente'}</span>}
+                    {row.isMe && customerName !== 'Você' && <span className="block text-xs font-medium text-purple-700 dark:text-purple-300">Você</span>}
+                  </td>
+                  <td className="whitespace-nowrap px-3 py-3 text-right font-semibold tabular-nums">
+                    {draw
+                      ? `${val.toLocaleString('pt-BR')} ${val === 1 ? 'ticket' : 'tickets'}`
+                      : referral
+                      ? val.toLocaleString('pt-BR')
+                      : currency(val)}
+                  </td>
+                </tr>
+              );
+            })}
           </tbody>
         </table>
       )}
@@ -231,11 +245,42 @@ function RulesAndProgress({ campaign, progress }) {
     key: product.productId, name: product.productName, target: product.minSpendMasked, spent: progress.productSpent?.[product.productId],
   }));
   const scope = campaign.eligibleScope === 'category' ? categoryRules : campaign.eligibleScope === 'product' ? productRules : [];
-  const eligible = referral ? progress.referralsCount > 0 : progress.totalSpent > 0;
+  const drawUnitSpend = parseMaskedBrl(campaign.drawTicketSpendMasked);
+  const drawUnitRefs = Math.max(1, Math.floor(Number(campaign.drawTicketReferralsCount || 1)));
+  const myTickets = draw
+    ? typeof progress.tickets === 'number'
+      ? progress.tickets
+      : referral
+      ? Math.floor(Math.max(0, Number(progress.referralsCount || 0)) / drawUnitRefs)
+      : drawUnitSpend > 0
+      ? Math.floor(Math.round(Number(progress.totalSpent || 0) * 100) / Math.round(drawUnitSpend * 100))
+      : Number(progress.totalSpent || 0) > 0
+      ? 1
+      : 0
+    : 0;
+  const eligible = draw ? myTickets > 0 : (referral ? progress.referralsCount > 0 : progress.totalSpent > 0);
 
   let goalPercent = null;
   let goalBarLabel = '';
-  if (!rank && !draw) {
+  let drawNextTicketHint = '';
+  if (draw) {
+    if (referral) {
+      const curRefs = Math.max(0, Math.floor(Number(progress.referralsCount || 0)));
+      const remainder = curRefs % drawUnitRefs;
+      const missingRefs = drawUnitRefs - remainder;
+      goalPercent = remainder > 0 ? Math.min(99, Math.max(1, Math.round((remainder / drawUnitRefs) * 100))) : 0;
+      goalBarLabel = `${remainder} / ${drawUnitRefs} ${drawUnitRefs === 1 ? 'indicação' : 'indicações'} para +1 ticket`;
+      drawNextTicketHint = `Faltam ${missingRefs} ${missingRefs === 1 ? 'indicação válida' : 'indicações válidas'} para o próximo ticket.`;
+    } else if (drawUnitSpend > 0) {
+      const unitCents = Math.round(drawUnitSpend * 100);
+      const spentCents = Math.max(0, Math.round(Number(progress.totalSpent || 0) * 100));
+      const remCents = spentCents % unitCents;
+      const missingVal = Number(((unitCents - remCents) / 100).toFixed(2));
+      goalPercent = remCents > 0 ? Math.min(99, Math.max(1, Math.round((remCents / unitCents) * 100))) : 0;
+      goalBarLabel = `${currency(remCents / 100)} / ${currency(drawUnitSpend)} para +1 ticket`;
+      drawNextTicketHint = `Falta ${currency(missingVal)} em Pix para ganhar mais 1 ticket.`;
+    }
+  } else if (!rank) {
     if (referral) {
       const targetRefs = Math.max(1, Number(campaign.targetReferralsCount || 1));
       const curRefs = Number(progress.referralsCount || 0);
@@ -276,10 +321,20 @@ function RulesAndProgress({ campaign, progress }) {
           <div className="flex items-baseline justify-between gap-2">
             <div>
               <p className="text-2xl font-black tracking-tight text-purple-900 dark:text-purple-100">
-                {referral ? (progress.referralsCount || 0) : currency(progress.totalSpent)}
+                {draw
+                  ? `${myTickets.toLocaleString('pt-BR')} ${myTickets === 1 ? 'ticket' : 'tickets'}`
+                  : referral
+                  ? (progress.referralsCount || 0)
+                  : currency(progress.totalSpent)}
               </p>
               <p className="text-xs font-semibold text-purple-700/90 dark:text-purple-300">
-                {referral ? 'Indicações válidas' : 'Compras válidas'}
+                {draw
+                  ? referral
+                    ? `Seus tickets · ${progress.referralsCount || 0} ${(progress.referralsCount || 0) === 1 ? 'indicação válida' : 'indicações válidas'}`
+                    : `Seus tickets · ${currency(progress.totalSpent)} em compras válidas`
+                  : referral
+                  ? 'Indicações válidas'
+                  : 'Compras válidas'}
               </p>
             </div>
             {goalPercent !== null && (
@@ -318,7 +373,13 @@ function RulesAndProgress({ campaign, progress }) {
             </div>
           )}
           {referral && progress.pendingReferralsCount > 0 && <p className="mt-2 text-xs font-medium text-purple-800 dark:text-purple-200">{progress.pendingReferralsCount} aguardando validação.</p>}
-          {draw && <p className="mt-2 text-xs font-semibold text-purple-800 dark:text-purple-200">{eligible ? 'Você garantiu uma participação.' : 'Você ainda não tem uma participação.'}</p>}
+          {draw && (
+            <p className="mt-2 text-xs font-semibold text-purple-800 dark:text-purple-200">
+              {eligible
+                ? `Você está concorrendo com ${myTickets.toLocaleString('pt-BR')} ${myTickets === 1 ? 'ticket' : 'tickets'}. ${drawNextTicketHint}`
+                : drawNextTicketHint || 'Você ainda não possui tickets neste sorteio.'}
+            </p>
+          )}
           {!draw && progress.goalAchieved && <p className="mt-2 text-xs font-bold text-emerald-700 dark:text-emerald-300">Meta atingida.</p>}
         </div>
         {campaign.perProductGoalEnabled && scope.length > 0 && (
@@ -402,7 +463,17 @@ function RulesAndProgress({ campaign, progress }) {
               {!rank && campaign.perProductGoalEnabled && <li>Atinja a meta de cada item listado no seu progresso.</li>}
             </>
           )}
-          {draw && <li>{referral ? 'Uma indicação válida' : 'Uma compra válida'} garante uma participação por pessoa. O sorteio ocorre após o encerramento.</li>}
+          {draw && (
+            <li>
+              {referral
+                ? drawUnitRefs === 1
+                  ? 'Cada indicação válida gera 1 ticket. Quanto mais tickets, maior sua chance no sorteio.'
+                  : `A cada ${drawUnitRefs} indicações válidas você ganha 1 ticket. Quanto mais tickets, maior sua chance no sorteio.`
+                : drawUnitSpend > 0
+                ? `A cada ${currency(drawUnitSpend)} em compras válidas você ganha 1 ticket. Quanto mais tickets, maior sua chance no sorteio.`
+                : 'Uma compra válida garante participação no sorteio após o encerramento.'}
+            </li>
+          )}
           {rank && <li>Os primeiros colocados ganham os prêmios indicados abaixo.</li>}
         </ul>
         {scope.length > 0 && (
@@ -419,26 +490,30 @@ function RulesAndProgress({ campaign, progress }) {
 }
 
 function ClaimPrize({ claim, user, onRedeemed, showCampaign = false }) {
-  const knownProxy = /^(proxy|recargas?)$/i.test(claim.productCategory || '');
+  const isPix = claim.reward?.kind === 'pix';
+  const knownProxy = !isPix && /^(proxy|recargas?)$/i.test(claim.productCategory || '');
   const [mode, setMode] = useState('');
   const [target, setTarget] = useState('');
   const [house, setHouse] = useState('');
+  const [pixKeyType, setPixKeyType] = useState('cpf_cnpj');
+  const [pixKey, setPixKey] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [done, setDone] = useState(false);
   const { data: options, error: optionsError, mutate: refreshOptions } = useSWR(
-    mode && !knownProxy && claim.redemptionStatus === "pending_redemption" ? ["campaign-redemption", user.uid, claim.id] : null,
+    mode && !knownProxy && !isPix && claim.redemptionStatus === "pending_redemption" ? ["campaign-redemption", user.uid, claim.id] : null,
     () => campaignRequest(user, "/api/campaigns/redeem?claimId=" + encodeURIComponent(claim.id)),
     { revalidateOnFocus: false },
   );
-  const isProxy = knownProxy || options?.redemptionType === "proxy";
+  const isProxy = !isPix && (knownProxy || options?.redemptionType === "proxy");
   const houses = options?.houses || [];
   const selectedHouse = houses.includes(house) ? house : houses.length === 1 ? houses[0] : "";
   const { data, error: proxyError, isLoading } = useSWR(isProxy && mode === 'recharge' ? ['campaign-proxies', user.uid] : null, () => fetchProxyAccountState());
   const status = {
     delivery_pending: 'Entrega pendente',
     credited: 'Prêmio entregue',
-    completed: 'Prêmio entregue',
+    pix_requested: 'Chave Pix enviada · Aguardando pagamento',
+    completed: isPix ? 'Pix pago' : 'Prêmio entregue',
     in_service: 'Resgate em andamento',
     failed: 'Entrega pendente. Fale com o suporte.',
     cancelled_refund: 'Prêmio cancelado',
@@ -446,19 +521,27 @@ function ClaimPrize({ claim, user, onRedeemed, showCampaign = false }) {
 
   async function redeem(event) {
     event.preventDefault();
-    if (!isProxy && !selectedHouse) return;
+    if (isPix) {
+      if (!pixKey.trim()) return;
+    } else if (!isProxy && !selectedHouse) {
+      return;
+    }
     setError('');
     setBusy(true);
     try {
       await campaignRequest(user, '/api/campaigns/redeem', {
         claimId: claim.id,
-        ...(isProxy ? { proxyAction: mode, proxyId: mode === 'recharge' ? target : undefined } : { customLink: target.trim(), house: selectedHouse }),
+        ...(isPix
+          ? { redemptionType: 'pix', pixKey: pixKey.trim(), pixKeyType }
+          : isProxy
+          ? { proxyAction: mode, proxyId: mode === 'recharge' ? target : undefined }
+          : { customLink: target.trim(), house: selectedHouse }),
       });
       setDone(true);
       await onRedeemed();
     } catch (err) {
       setError(err.message);
-      if (!isProxy) void refreshOptions();
+      if (!isProxy && !isPix) void refreshOptions();
     } finally {
       setBusy(false);
     }
@@ -471,9 +554,45 @@ function ClaimPrize({ claim, user, onRedeemed, showCampaign = false }) {
       {claim.redemptionStatus === "credited" && /^raspadinha/i.test(claim.productCategory || "") && (
         <Link to="/draws" className="mt-1 inline-block text-sm font-semibold underline">Abrir raspadinhas</Link>
       )}
-      {status || done ? <p className="mt-1 text-sm">{status || 'Resgate solicitado.'}</p> : claim.redemptionStatus === 'pending_redemption' && (
+      {status || done ? (
+        <div className="mt-1 space-y-1">
+          <p className="text-sm">{status || (isPix ? 'Chave Pix enviada.' : 'Resgate solicitado.')}</p>
+          {isPix && claim.pixKey && (
+            <p className="break-all text-xs text-slate-600 dark:text-purple-200/80">
+              Chave informada: <span className="font-mono font-semibold">{claim.pixKey}</span>
+            </p>
+          )}
+        </div>
+      ) : claim.redemptionStatus === 'pending_redemption' && (
         mode ? (
-          !isProxy && optionsError ? (
+          isPix ? (
+            <form onSubmit={redeem} className="mt-3 grid gap-2">
+              <label className="grid gap-1 text-sm">
+                Tipo da chave
+                <select className={input} value={pixKeyType} onChange={(e) => setPixKeyType(e.target.value)}>
+                  <option value="cpf_cnpj">CPF / CNPJ</option>
+                  <option value="phone">Telefone</option>
+                  <option value="email">E-mail</option>
+                  <option value="random">Chave aleatória</option>
+                </select>
+              </label>
+              <label className="grid gap-1 text-sm">
+                Chave Pix
+                <input
+                  className={input}
+                  type="text"
+                  required
+                  placeholder="Digite sua chave Pix"
+                  value={pixKey}
+                  onChange={(e) => setPixKey(e.target.value)}
+                />
+              </label>
+              {error && <p role="alert" className="text-sm text-rose-700 dark:text-rose-300">{error}</p>}
+              <button className={primary} disabled={busy || !pixKey.trim()}>
+                {busy ? 'Enviando…' : 'Enviar chave Pix'}
+              </button>
+            </form>
+          ) : !isProxy && optionsError ? (
             <div className="mt-3 space-y-2">
               <p role="alert" className="text-sm text-rose-700 dark:text-rose-300">{optionsError.message}</p>
               <button type="button" className={primary} onClick={() => void refreshOptions()}>Tentar novamente</button>
@@ -518,7 +637,7 @@ function ClaimPrize({ claim, user, onRedeemed, showCampaign = false }) {
               {busy ? 'Enviando…' : 'Confirmar resgate'}
             </button>
           </form>
-        ) : <button type="button" className={`mt-3 ${primary}`} onClick={() => setMode('purchase')}>Resgatar prêmio</button>
+        ) : <button type="button" className={`mt-3 ${primary}`} onClick={() => setMode(isPix ? 'pix' : 'purchase')}>{isPix ? 'Informar chave Pix' : 'Resgatar prêmio'}</button>
       )}
     </div>
   );
@@ -612,7 +731,12 @@ export default function Campaigns() {
         </div>
       </header>
       {Array.isArray(privateRanking) && (
-        <PrivateRanking rows={privateRanking} customerName={customerName} referral={campaign.category === 'referral_rank'} />
+        <PrivateRanking
+          rows={privateRanking}
+          customerName={customerName}
+          referral={campaign.category.startsWith('referral_')}
+          draw={campaign.category.endsWith('_draw')}
+        />
       )}
       {phase === 'past' && <section className={panel}>
         <h2 className="flex items-center gap-2 font-extrabold"><Users className="h-4 w-4 text-purple-600 dark:text-purple-300" aria-hidden="true" /> Ganhadores</h2>

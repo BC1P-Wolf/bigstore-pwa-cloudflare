@@ -1,4 +1,4 @@
-const CACHE_NAME = 'vendario-pwa-cache-v6-2-1';
+const CACHE_NAME = 'vendario-pwa-cache-v6-6-0';
 const STATIC_ASSETS = [
   '/',
   '/index.html',
