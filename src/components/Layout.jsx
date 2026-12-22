@@ -1,15 +1,15 @@
 import React, { useState, useEffect } from 'react';
 import Header from './Header';
 import BottomNav from './BottomNav';
-import { isNightShiftBrasilia } from '../utils/operatingHours';
-import { Moon } from 'lucide-react';
+import { getOffHoursNotice } from '../utils/operatingHours';
+import { Moon, CalendarClock } from 'lucide-react';
 
 export default function Layout({ children }) {
-  const [isNight, setIsNight] = useState(isNightShiftBrasilia());
+  const [offHoursNotice, setOffHoursNotice] = useState(() => getOffHoursNotice());
 
   useEffect(() => {
     const timer = setInterval(() => {
-      setIsNight(isNightShiftBrasilia());
+      setOffHoursNotice(getOffHoursNotice());
     }, 30000);
     return () => clearInterval(timer);
   }, []);
@@ -17,15 +17,21 @@ export default function Layout({ children }) {
   return (
     <div className="min-h-screen bg-[#fcfaff] dark:bg-[#0c0a1a] text-slate-900 dark:text-purple-100 flex flex-col transition-colors">
       <Header />
-      {isNight && (
+      {offHoursNotice && (
         <aside
-          aria-label="Aviso de atendimento noturno"
-          className="w-full bg-gradient-to-r from-amber-500/15 via-purple-500/10 to-amber-500/15 border-b border-amber-500/20 text-amber-900 dark:text-amber-200 text-[11px] sm:text-xs py-1.5 px-3 flex items-center justify-center gap-1.5 animate-in fade-in transition-colors text-center shadow-xs"
+          aria-label={offHoursNotice.isHoliday ? 'Aviso de horário de Natal' : 'Aviso de atendimento noturno'}
+          className={`w-full border-b text-[11px] sm:text-xs py-1.5 px-3 flex items-center justify-center gap-1.5 animate-in fade-in transition-colors text-center shadow-xs ${
+            offHoursNotice.isHoliday
+              ? 'bg-gradient-to-r from-rose-500/15 via-amber-500/10 to-emerald-500/15 border-amber-500/25 text-rose-950 dark:text-amber-100'
+              : 'bg-gradient-to-r from-amber-500/15 via-purple-500/10 to-amber-500/15 border-amber-500/20 text-amber-900 dark:text-amber-200'
+          }`}
         >
-          <Moon className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0" />
-          <span>
-            Aviso de madrugada: caso realize um pedido, pode acontecer dele ser realizado só a partir das <strong>07h</strong>.
-          </span>
+          {offHoursNotice.isHoliday ? (
+            <CalendarClock className="w-3.5 h-3.5 text-rose-600 dark:text-amber-300 shrink-0" />
+          ) : (
+            <Moon className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0" />
+          )}
+          <span>{offHoursNotice.shortText}</span>
         </aside>
       )}
       <main className="flex-1 max-w-lg w-full mx-auto px-4 pt-3 pb-24 flex flex-col justify-between">

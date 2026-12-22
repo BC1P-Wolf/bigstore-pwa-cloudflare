@@ -7,7 +7,7 @@ import { createPixPayment } from '../services/mercadopago';
 import { fetchCatalogVersion, useCatalogProducts } from '../services/catalogCache';
 import { getAccountSubcategory, isComboProduct, isMontanteApValidaProduct, isMontanteProduct } from '../services/orderService';
 import { capitalizeProductName } from '../utils/textUtils';
-import { isNightShiftBrasilia } from '../utils/operatingHours';
+import { getOffHoursNotice } from '../utils/operatingHours';
 import TurnstileWidget from '../components/TurnstileWidget';
 import { 
   ShoppingBag, 
@@ -22,6 +22,7 @@ import {
   Wallet,
   CheckCircle2,
   Moon,
+  CalendarClock,
   X,
   Award
 } from 'lucide-react';
@@ -49,7 +50,15 @@ export default function Cart() {
   const [turnstileToken, setTurnstileToken] = useState('');
   const [turnstileResetKey, setTurnstileResetKey] = useState(0);
   const [showNightModal, setShowNightModal] = useState(false);
+  const [activeOffHoursNotice, setActiveOffHoursNotice] = useState(() => getOffHoursNotice());
   const isSubmittingRef = useRef(false);
+
+  useEffect(() => {
+    const timer = setInterval(() => {
+      setActiveOffHoursNotice(getOffHoursNotice());
+    }, 30000);
+    return () => clearInterval(timer);
+  }, []);
 
   // Pré-carrega o chunk de /pedidos em segundo plano enquanto o usuário revisa o carrinho (evita falha no 4G)
   useEffect(() => {
@@ -290,8 +299,10 @@ export default function Cart() {
       (item) => String(item.category || '').trim().toLowerCase() !== 'raspadinha'
     );
 
-    // Se for horário de madrugada (00h às 07h no horário de Brasília) com itens operacionais, exibe o aviso antes de gerar o Pix
-    if (hasOperationalItems && isNightShiftBrasilia()) {
+    // Se estiver no período sem atendimento (horário especial de Natal 24 e 25/12 ou madrugada 00h às 07h) com itens operacionais, exibe o aviso antes de gerar o Pix
+    const currentOffHours = getOffHoursNotice();
+    if (hasOperationalItems && currentOffHours) {
+      setActiveOffHoursNotice(currentOffHours);
       setShowNightModal(true);
       return;
     }
@@ -802,11 +813,19 @@ export default function Cart() {
           </div>
         )}
 
-        {isNightShiftBrasilia() && (
-          <div className="bg-amber-500/10 border border-amber-500/20 rounded-xl p-2.5 flex items-center gap-2 text-xs text-amber-900 dark:text-amber-200 animate-in fade-in">
-            <Moon className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
+        {activeOffHoursNotice && (
+          <div className={`rounded-xl p-2.5 flex items-center gap-2 text-xs animate-in fade-in border ${
+            activeOffHoursNotice.isHoliday
+              ? 'bg-rose-500/10 border-amber-500/25 text-rose-950 dark:text-amber-100'
+              : 'bg-amber-500/10 border-amber-500/20 text-amber-900 dark:text-amber-200'
+          }`}>
+            {activeOffHoursNotice.isHoliday ? (
+              <CalendarClock className="w-4 h-4 text-rose-600 dark:text-amber-300 shrink-0" />
+            ) : (
+              <Moon className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
+            )}
             <span className="text-[11px] leading-tight">
-              Aviso de madrugada: caso realize um pedido, pode acontecer dele ser realizado só a partir das <strong>07h</strong>.
+              {activeOffHoursNotice.shortText}
             </span>
           </div>
         )}
@@ -878,8 +897,8 @@ export default function Cart() {
         </button>
       </div>
 
-      {/* Modal Intuitivo de Horário Noturno (00h às 07h no horário de Brasília) */}
-      {showNightModal && (
+      {/* Modal Intuitivo de Horário Fora de Atendimento (Natal 24/25 ou Madrugada 00h às 07h) */}
+      {showNightModal && activeOffHoursNotice && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-sm animate-in fade-in duration-200">
           <div className="bg-white dark:bg-[#120f24] border border-amber-500/30 dark:border-amber-500/20 w-full max-w-sm rounded-2xl shadow-2xl p-5 text-slate-900 dark:text-purple-100 relative space-y-4 animate-in zoom-in-95 duration-200">
             <button
@@ -893,27 +912,45 @@ export default function Cart() {
 
             {/* Ícone e Cabeçalho */}
             <div className="flex flex-col items-center text-center pt-1 space-y-2">
-              <div className="w-12 h-12 rounded-2xl bg-gradient-to-tr from-amber-500/20 to-purple-600/20 border border-amber-500/30 flex items-center justify-center text-amber-500 shadow-md">
-                <Moon className="w-6 h-6 animate-pulse" />
+              <div className={`w-12 h-12 rounded-2xl border flex items-center justify-center shadow-md ${
+                activeOffHoursNotice.isHoliday
+                  ? 'bg-gradient-to-tr from-rose-500/20 via-amber-500/20 to-emerald-500/20 border-amber-500/30 text-rose-600 dark:text-amber-300'
+                  : 'bg-gradient-to-tr from-amber-500/20 to-purple-600/20 border-amber-500/30 text-amber-500'
+              }`}>
+                {activeOffHoursNotice.isHoliday ? (
+                  <CalendarClock className="w-6 h-6" />
+                ) : (
+                  <Moon className="w-6 h-6 animate-pulse" />
+                )}
               </div>
               <div className="space-y-0.5">
-                <span className="text-[10px] font-extrabold uppercase tracking-wider text-amber-600 dark:text-amber-400 bg-amber-500/10 px-2 py-0.5 rounded-full">
-                  Atendimento das 07:00 às 00:00
+                <span className={`text-[10px] font-extrabold uppercase tracking-wider px-2 py-0.5 rounded-full ${
+                  activeOffHoursNotice.isHoliday
+                    ? 'text-rose-700 dark:text-amber-300 bg-rose-500/10'
+                    : 'text-amber-600 dark:text-amber-400 bg-amber-500/10'
+                }`}>
+                  {activeOffHoursNotice.badge}
                 </span>
                 <h3 className="text-base font-black text-slate-900 dark:text-white pt-1">
-                  Aviso de Horário
+                  {activeOffHoursNotice.title}
                 </h3>
               </div>
             </div>
 
             {/* Explicação Clara e Intuitiva */}
-            <div className="bg-amber-500/10 dark:bg-amber-500/10 border border-amber-500/20 rounded-xl p-3 text-xs text-amber-900 dark:text-amber-200 space-y-2 leading-relaxed">
-              <p>
-                Nossos operadores trabalham diariamente das <strong>07:00 às 00:00</strong> (horário de Brasília).
-              </p>
-              <p className="text-[11px] opacity-95">
-                Como agora estamos no período da madrugada (00h às 07h), você pode gerar o pagamento normalmente, mas caso realize o pedido, pode acontecer dele ser realizado só a partir das <strong>07h</strong>.
-              </p>
+            <div className={`border rounded-xl p-3 text-xs space-y-2 leading-relaxed ${
+              activeOffHoursNotice.isHoliday
+                ? 'bg-rose-500/10 border-amber-500/25 text-rose-950 dark:text-amber-100'
+                : 'bg-amber-500/10 dark:bg-amber-500/10 border-amber-500/20 text-amber-900 dark:text-amber-200'
+            }`}>
+              <p>{activeOffHoursNotice.detailMain}</p>
+              <p className="text-[11px] opacity-95">{activeOffHoursNotice.detailSub}</p>
+              {activeOffHoursNotice.isHoliday && (
+                <div className="pt-2 border-t border-amber-500/20 flex items-center justify-between text-[11px]">
+                  <span className="opacity-80">Previsão de retorno</span>
+                  <span className="font-extrabold tabular-nums">{activeOffHoursNotice.resumeLabel}</span>
+                </div>
+              )}
             </div>
 
             {Boolean(platformSettings?.toggles?.paymentDelayAlert) && (

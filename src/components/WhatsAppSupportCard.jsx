@@ -11,7 +11,7 @@ function WhatsAppIcon({ className = "w-5 h-5" }) {
   );
 }
 
-export default function WhatsAppSupportCard() {
+export default function WhatsAppSupportCard({ className = '' }) {
   const { platformSettings } = usePlatform();
   const [copied, setCopied] = useState(false);
 
@@ -54,7 +54,7 @@ export default function WhatsAppSupportCard() {
   return (
     <div
       onClick={handleOpenChat}
-      className="group relative overflow-hidden rounded-2xl bg-gradient-to-r from-emerald-900 via-teal-800 to-indigo-900 text-white p-4 shadow-lg shadow-emerald-950/25 border border-emerald-400/30 transition-all duration-300 hover:border-emerald-300/60 hover:shadow-emerald-900/40 cursor-pointer active:scale-[0.99]"
+      className={`group relative overflow-hidden rounded-2xl bg-gradient-to-br from-[#0b2e26] via-[#0e423a] to-[#1e1b4b] text-white p-4 shadow-lg shadow-emerald-950/25 border border-emerald-400/25 transition-all duration-300 hover:border-emerald-300/50 hover:shadow-emerald-900/40 cursor-pointer active:scale-[0.99] flex flex-col justify-between ${className}`}
       role="button"
       tabIndex={0}
       onKeyDown={(e) => {
@@ -68,6 +68,7 @@ export default function WhatsAppSupportCard() {
       {/* Luzes decorativas de fundo */}
       <div className="absolute -right-8 -bottom-8 w-32 h-32 bg-emerald-400/20 rounded-full blur-2xl pointer-events-none group-hover:bg-emerald-400/30 transition-all duration-500" />
       <div className="absolute -left-6 -top-6 w-24 h-24 bg-white/10 rounded-full blur-xl pointer-events-none" />
+      <div className="absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-emerald-300/35 to-transparent pointer-events-none" />
 
       {/* Marca d'água WhatsApp no fundo */}
       <div className="absolute -right-2 -bottom-2 opacity-10 pointer-events-none group-hover:scale-110 group-hover:opacity-15 transition-all duration-500 text-white">

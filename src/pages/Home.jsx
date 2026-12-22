@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import WhatsAppSupportCard from '../components/WhatsAppSupportCard';
+import HomeAnnouncementCarousel from '../components/HomeAnnouncementCarousel';
 import ReferralBanner from '../components/ReferralBanner';
 import ProductCard from '../components/ProductCard';
 import { Search, Layers, ChevronLeft, ChevronRight } from 'lucide-react';
@@ -199,8 +199,8 @@ export default function Home() {
 
   return (
     <div className="space-y-5 animate-in fade-in duration-300">
-      {/* Card de Atendimento / Suporte WhatsApp */}
-      <WhatsAppSupportCard />
+      {/* Carrossel de Avisos (Horário de Natal + Suporte WhatsApp) */}
+      <HomeAnnouncementCarousel />
 
       {/* Barra de Pesquisa e Filtros */}
       <div className="space-y-3">
