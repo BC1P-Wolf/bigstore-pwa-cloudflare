@@ -285,7 +285,13 @@ export default function Cart() {
     } catch (err) {
       console.error('Erro ao processar checkout:', err);
       setTurnstileResetKey((k) => k + 1);
-      setErrorCheckout(err.message || 'Falha ao processar checkout. Tente novamente.');
+      const rawMessage = String(err?.message || '');
+      const isNetworkError = /failed to fetch|networkerror|load failed/i.test(rawMessage);
+      setErrorCheckout(
+        isNetworkError
+          ? 'Conexão instável, verifique sua internet e tente novamente.'
+          : rawMessage || 'Falha ao processar checkout. Tente novamente.'
+      );
     } finally {
       setLoadingCheckout(false);
       isSubmittingRef.current = false;
