@@ -70,7 +70,7 @@ async function compressImageFile(file, maxDimension = 1024, quality = 0.50) {
 function isWelcomeChatMessage(m) {
   if (m?.id === 'welcome_msg') return true;
   const t = typeof m?.text === 'string' ? m.text.trim() : '';
-  return t.includes('vou cuidar do seu pedido') && t.includes('Olá');
+  return (t.includes('recebi o seu pedido') || t.includes('vou cuidar do seu pedido')) && t.includes('Olá');
 }
 
 function isDuplicateChatMessage(prev, msg) {

@@ -50,8 +50,19 @@ export default function Cart() {
   const [turnstileToken, setTurnstileToken] = useState('');
   const [turnstileResetKey, setTurnstileResetKey] = useState(0);
   const [showNightModal, setShowNightModal] = useState(false);
+  const [showPixPausedModal, setShowPixPausedModal] = useState(false);
   const [activeOffHoursNotice, setActiveOffHoursNotice] = useState(() => getOffHoursNotice());
   const isSubmittingRef = useRef(false);
+  const isPixPaused = Boolean(platformSettings?.toggles?.paymentDelayAlert);
+
+  useEffect(() => {
+    if (isPixPaused && cartItems.length > 0) {
+      setShowNightModal(false);
+      setShowPixPausedModal(true);
+    } else if (!isPixPaused) {
+      setShowPixPausedModal(false);
+    }
+  }, [isPixPaused, cartItems.length]);
 
   useEffect(() => {
     const timer = setInterval(() => {
@@ -166,6 +177,11 @@ export default function Cart() {
 
   const proceedWithCheckout = async () => {
     if (cartItems.length === 0 || isSubmittingRef.current || loadingCheckout) return;
+
+    if (isPixPaused) {
+      setErrorCheckout('Por problemas no Pix, não estamos aceitando novos pedidos no momento. Tente novamente em breve.');
+      return;
+    }
 
     if (!currentUser) {
       navigate('/login', { state: { from: '/carrinho' } });
@@ -300,6 +316,11 @@ export default function Cart() {
 
   const handleCheckoutClick = () => {
     if (cartItems.length === 0 || isSubmittingRef.current || loadingCheckout) return;
+
+    if (isPixPaused) {
+      setShowPixPausedModal(true);
+      return;
+    }
 
     const hasOperationalItems = cartItems.some(
       (item) => String(item.category || '').trim().toLowerCase() !== 'raspadinha'
@@ -836,13 +857,17 @@ export default function Cart() {
           </div>
         )}
 
-        {Boolean(platformSettings?.toggles?.paymentDelayAlert) && (
-          <div className="bg-red-500/10 border border-red-500/30 rounded-xl p-2.5 flex items-center gap-2 text-xs text-red-600 dark:text-red-400 animate-in fade-in">
-            <AlertTriangle className="w-4 h-4 text-red-500 shrink-0" />
+        {isPixPaused && (
+          <button
+            type="button"
+            onClick={() => setShowPixPausedModal(true)}
+            className="w-full text-left bg-rose-500/10 border border-rose-500/30 rounded-xl p-2.5 flex items-center gap-2.5 text-xs text-rose-700 dark:text-rose-200 animate-in fade-in transition hover:bg-rose-500/15"
+          >
+            <AlertTriangle className="w-4 h-4 text-rose-500 dark:text-rose-400 shrink-0" />
             <span className="text-[11px] leading-tight font-medium">
-              Aviso: O serviço pode demorar um pouco por problemas no sistema de pagamento.
+              Por problemas no Pix, não estamos aceitando novos pedidos no momento.
             </span>
-          </div>
+          </button>
         )}
 
         {/* Banner de Incentivo VIP ou Confirmação de Benefício */}
@@ -885,10 +910,17 @@ export default function Cart() {
         <button
           onClick={handleCheckoutClick}
           disabled={loadingCheckout}
-          className="w-full py-3.5 px-4 bg-gradient-to-r from-purple-700 via-purple-600 to-indigo-600 hover:from-purple-800 hover:to-indigo-700 disabled:opacity-50 text-white font-bold text-xs uppercase tracking-wider rounded-xl shadow-lg shadow-purple-600/30 flex items-center justify-center gap-2 transition active:scale-95 mt-3"
+          aria-disabled={isPixPaused}
+          className={`w-full py-3.5 px-4 font-bold text-xs uppercase tracking-wider rounded-xl flex items-center justify-center gap-2 transition mt-3 ${
+            isPixPaused
+              ? 'bg-rose-500/15 border border-rose-500/30 text-rose-700 dark:text-rose-200 hover:bg-rose-500/20'
+              : 'bg-gradient-to-r from-purple-700 via-purple-600 to-indigo-600 hover:from-purple-800 hover:to-indigo-700 disabled:opacity-50 text-white shadow-lg shadow-purple-600/30 active:scale-95'
+          }`}
         >
           {loadingCheckout ? (
             <div className="w-5 h-5 border-2 border-white border-t-transparent rounded-full animate-spin" />
+          ) : isPixPaused ? (
+            <span>Pedidos temporariamente pausados</span>
           ) : finalTotalToPay === 0 ? (
             <>
               <CheckCircle2 className="w-4 h-4" />
@@ -902,6 +934,59 @@ export default function Cart() {
           )}
         </button>
       </div>
+
+      {/* Modal de Pix Temporariamente Indisponível (mesmo padrão visual do modal de horário noturno) */}
+      {showPixPausedModal && isPixPaused && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-sm animate-in fade-in duration-200"
+          onClick={() => setShowPixPausedModal(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white dark:bg-[#120f24] border border-rose-500/30 dark:border-rose-500/25 w-full max-w-sm rounded-2xl shadow-2xl p-5 text-slate-900 dark:text-purple-100 relative space-y-4 animate-in zoom-in-95 duration-200"
+          >
+            <button
+              type="button"
+              onClick={() => setShowPixPausedModal(false)}
+              className="absolute top-3.5 right-3.5 p-1 rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-white transition"
+              aria-label="Fechar"
+            >
+              <X className="w-5 h-5" />
+            </button>
+
+            <div className="flex flex-col items-center text-center pt-1 space-y-2">
+              <div className="w-12 h-12 rounded-2xl border bg-gradient-to-tr from-rose-500/20 to-red-600/20 border-rose-500/30 text-rose-500 dark:text-rose-400 flex items-center justify-center shadow-md">
+                <AlertTriangle className="w-6 h-6" />
+              </div>
+              <div className="space-y-0.5">
+                <span className="text-[10px] font-extrabold uppercase tracking-wider px-2 py-0.5 rounded-full text-rose-700 dark:text-rose-300 bg-rose-500/10">
+                  Pix indisponível
+                </span>
+                <h3 className="text-base font-black text-slate-900 dark:text-white pt-1">
+                  Pix temporariamente indisponível
+                </h3>
+              </div>
+            </div>
+
+            <div className="border rounded-xl p-3 text-xs space-y-2 leading-relaxed bg-rose-500/10 border-rose-500/25 text-rose-950 dark:text-rose-100">
+              <p>
+                Por problemas no Pix, não estamos aceitando novos pedidos no momento.
+              </p>
+              <p className="text-[11px] opacity-90">
+                Seus itens continuam salvos no carrinho. Assim que o sistema voltar ao normal, as compras serão liberadas automaticamente.
+              </p>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setShowPixPausedModal(false)}
+              className="w-full py-2.5 px-3 rounded-xl bg-gradient-to-r from-rose-600 to-purple-700 hover:from-rose-700 hover:to-purple-800 text-white text-xs font-bold transition active:scale-95"
+            >
+              Entendi
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Modal Intuitivo de Horário Fora de Atendimento (Natal 24/25 ou Madrugada 00h às 07h) */}
       {showNightModal && activeOffHoursNotice && (
@@ -959,17 +1044,24 @@ export default function Cart() {
               )}
             </div>
 
-            {Boolean(platformSettings?.toggles?.paymentDelayAlert) && (
-              <div className="bg-red-500/10 border border-red-500/30 rounded-xl p-2.5 flex items-center gap-2 text-xs text-red-600 dark:text-red-400">
-                <AlertTriangle className="w-4 h-4 text-red-500 shrink-0" />
-                <span className="text-[11px] leading-tight font-medium">
-                  Aviso: O serviço pode demorar um pouco por problemas no sistema de pagamento.
-                </span>
+            {isPixPaused && (
+              <div className="bg-red-500/10 border border-red-500/35 rounded-xl p-2.5 flex items-start gap-2 text-xs text-red-700 dark:text-red-300">
+                <AlertTriangle className="w-4 h-4 text-red-500 shrink-0 mt-0.5" />
+                <div className="leading-snug">
+                  <strong className="block font-bold text-red-700 dark:text-red-200">
+                    Pix temporariamente indisponível
+                  </strong>
+                  <span className="text-[11px] font-medium">
+                    Por problemas no Pix, não estamos aceitando novos pedidos no momento. Tente novamente em breve.
+                  </span>
+                </div>
               </div>
             )}
 
             <p className="text-center text-xs font-semibold text-slate-600 dark:text-purple-300">
-              Deseja continuar e gerar o QR Code de pagamento agora?
+              {isPixPaused
+                ? 'Aguarde o retorno do Pix para concluir seu pedido.'
+                : 'Deseja continuar e gerar o QR Code de pagamento agora?'}
             </p>
 
             {/* Botões de Ação */}
@@ -984,7 +1076,8 @@ export default function Cart() {
               <button
                 type="button"
                 onClick={confirmNightShiftAndProceed}
-                className="w-full py-2.5 px-3 rounded-xl bg-gradient-to-r from-amber-500 via-purple-600 to-indigo-600 hover:from-amber-600 hover:to-indigo-700 text-white text-xs font-bold flex items-center justify-center gap-1 shadow-md shadow-purple-600/30 transition active:scale-95"
+                disabled={isPixPaused}
+                className="w-full py-2.5 px-3 rounded-xl bg-gradient-to-r from-amber-500 via-purple-600 to-indigo-600 hover:from-amber-600 hover:to-indigo-700 disabled:opacity-40 disabled:cursor-not-allowed text-white text-xs font-bold flex items-center justify-center gap-1 shadow-md shadow-purple-600/30 transition active:scale-95"
               >
                 Sim, Continuar
               </button>

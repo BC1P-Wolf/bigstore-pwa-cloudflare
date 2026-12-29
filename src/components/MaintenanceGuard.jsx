@@ -1,13 +1,115 @@
-import React from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { usePlatform } from '../contexts/PlatformContext';
 import Maintenance from '../pages/Maintenance';
 import { AlertTriangle } from 'lucide-react';
 
+const DEFAULT_MAINTENANCE_TITLE = 'Acesso temporariamente pausado';
+const DEFAULT_SCHEDULED_TITLE = 'Manutenção programada';
+const DEFAULT_MAINTENANCE_MESSAGE =
+  'Estamos em manutenção no momento para melhorias no sistema. Voltaremos em breve.';
+
+function resolveActiveMaintenance(platformSettings, nowMs) {
+  if (!platformSettings || typeof platformSettings !== 'object') {
+    return {
+      active: false,
+      source: null,
+      title: DEFAULT_MAINTENANCE_TITLE,
+      message: DEFAULT_MAINTENANCE_MESSAGE,
+      endAt: null,
+    };
+  }
+
+  const toggles = platformSettings.toggles || {};
+  const pwaState = platformSettings.pwaMaintenance || {};
+  const schedulesRaw = platformSettings.pwaMaintenanceSchedules || {};
+
+  // 1. Manutenção manual do PWA (ou toggle legado toggles.platform === false)
+  if (pwaState.active === true || toggles.platform === false) {
+    const customTitle =
+      typeof pwaState.title === 'string' && pwaState.title.trim()
+        ? pwaState.title.trim()
+        : DEFAULT_MAINTENANCE_TITLE;
+    const customMsg =
+      typeof pwaState.message === 'string' && pwaState.message.trim()
+        ? pwaState.message.trim()
+        : DEFAULT_MAINTENANCE_MESSAGE;
+    return {
+      active: true,
+      source: 'manual',
+      title: customTitle,
+      message: customMsg,
+      startAt: typeof pwaState.startedAt === 'string' ? pwaState.startedAt : null,
+      endAt: null,
+    };
+  }
+
+  // 2. Manutenção global do sistema
+  if (toggles.maintenance === true) {
+    return {
+      active: true,
+      source: 'system',
+      title: DEFAULT_MAINTENANCE_TITLE,
+      message: DEFAULT_MAINTENANCE_MESSAGE,
+      startAt: null,
+      endAt: null,
+    };
+  }
+
+  // 3. Agendamento de manutenção ativo no instante atual (horário de Brasília / UTC epoch)
+  for (const item of Object.values(schedulesRaw)) {
+    if (!item || typeof item !== 'object') continue;
+    if (item.reopenedAt) continue;
+    const startAtMs = Number(item.startAtMs || (item.startAt ? Date.parse(String(item.startAt)) : 0));
+    const endAtMs = item.endAtMs || item.endAt ? Number(item.endAtMs || Date.parse(String(item.endAt))) : 0;
+    const hasEnd = Number.isFinite(endAtMs) && endAtMs > startAtMs;
+    if (Number.isFinite(startAtMs) && startAtMs > 0) {
+      if (nowMs >= startAtMs && (!hasEnd || nowMs < endAtMs)) {
+        const customTitle =
+          typeof item.title === 'string' && item.title.trim()
+            ? item.title.trim()
+            : DEFAULT_SCHEDULED_TITLE;
+        const customMsg =
+          typeof item.message === 'string' && item.message.trim()
+            ? item.message.trim()
+            : DEFAULT_MAINTENANCE_MESSAGE;
+        return {
+          active: true,
+          source: 'scheduled',
+          title: customTitle,
+          message: customMsg,
+          startAt: typeof item.startAt === 'string' ? item.startAt : new Date(startAtMs).toISOString(),
+          endAt: hasEnd ? (typeof item.endAt === 'string' ? item.endAt : new Date(endAtMs).toISOString()) : null,
+        };
+      }
+    }
+  }
+
+  return {
+    active: false,
+    source: null,
+    title: DEFAULT_MAINTENANCE_TITLE,
+    message: DEFAULT_MAINTENANCE_MESSAGE,
+    startAt: null,
+    endAt: null,
+  };
+}
+
 export default function MaintenanceGuard({ children }) {
   const { platformSettings, loading, recheckPlatformSettings } = usePlatform();
+  const [nowMs, setNowMs] = useState(() => Date.now());
 
-  const isPlatformDisabled = platformSettings?.toggles?.platform === false;
-  const isMaintenanceActive = platformSettings?.toggles?.maintenance === true;
+  // Atualiza relógio local a cada 15s para entrar e sair de agendamentos automaticamente
+  useEffect(() => {
+    const timer = setInterval(() => {
+      setNowMs(Date.now());
+    }, 15_000);
+    return () => clearInterval(timer);
+  }, []);
+
+  const maintenanceState = useMemo(
+    () => resolveActiveMaintenance(platformSettings, nowMs),
+    [platformSettings, nowMs]
+  );
 
   if (loading) {
     return (
@@ -18,12 +120,20 @@ export default function MaintenanceGuard({ children }) {
     );
   }
 
-  if (isPlatformDisabled || isMaintenanceActive) {
+  if (maintenanceState.active) {
     return (
       <Maintenance
         platformSettings={platformSettings}
-        isPlatformDisabled={isPlatformDisabled}
-        onRecheck={recheckPlatformSettings}
+        customTitle={maintenanceState.title}
+        customMessage={maintenanceState.message}
+        expectedReturnAt={maintenanceState.endAt}
+        isScheduled={maintenanceState.source === 'scheduled'}
+        onRecheck={async () => {
+          setNowMs(Date.now());
+          if (recheckPlatformSettings) {
+            await recheckPlatformSettings();
+          }
+        }}
       />
     );
   }
