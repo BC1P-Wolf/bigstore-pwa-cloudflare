@@ -54,15 +54,16 @@ export default function Cart() {
   const [activeOffHoursNotice, setActiveOffHoursNotice] = useState(() => getOffHoursNotice());
   const isSubmittingRef = useRef(false);
   const isPixPaused = Boolean(platformSettings?.toggles?.paymentDelayAlert);
+  const hasCartItems = cartItems.length > 0;
 
   useEffect(() => {
-    if (isPixPaused && cartItems.length > 0) {
+    if (isPixPaused && hasCartItems) {
       setShowNightModal(false);
       setShowPixPausedModal(true);
     } else if (!isPixPaused) {
       setShowPixPausedModal(false);
     }
-  }, [isPixPaused, cartItems.length]);
+  }, [isPixPaused, hasCartItems]);
 
   useEffect(() => {
     const timer = setInterval(() => {
